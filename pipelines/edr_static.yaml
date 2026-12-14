@@ -1,0 +1,17 @@
+# Static analysis pipeline used by the EDR host.
+#
+# Driven directly by edr/host/static_analyzer.py (`static_analyzer.exe -p
+# edr_static <sample>`), which does not go through the REST API.
+#
+# Every phase here runs with NO local service required:
+#   * `strings` degrades instead of failing when cyberchef is down
+#   * `iat`   degrades instead of failing when malapi is down
+#   * `model` records ml_skip_reason instead of failing when ml/_t/venv is absent
+#
+# `extraction` is last on purpose: it serialises the whole extraction context,
+# so anything that ran before it (sections, packer, ...) is captured in the one
+# artifact the EDR copies into evidence.
+name: edr_static
+description: EDR - section table, strings/IOCs, imports, packer, EMBER2024 score and full extraction
+
+phases: [sections, strings, iat, packer, model, extraction]

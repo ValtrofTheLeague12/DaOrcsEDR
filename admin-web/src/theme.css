@@ -1698,3 +1698,32 @@ button.mem-twisty:hover { background: var(--surface-secondary); color: var(--for
 .utils-page .build-section-n.is-danger { background: var(--danger); opacity: 1; }
 .utils-page .build-section-title { font-size: 0.95rem; font-weight: 650; }
 .utils-page .build-section-hint { font-size: 0.74rem; color: var(--muted); }
+
+/* Phones and very narrow windows: the fixed sidebar took most of the width.
+   It becomes a strip on top whose pages scroll sideways. */
+@media (max-width: 760px) {
+  .ui-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .ui-sidebar {
+    flex-flow: row wrap;
+    align-items: center;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .ui-brand { flex: 1; padding: 0.6rem 0.9rem; }
+  .ui-search { display: none; }
+  .ui-sidebar-foot { border-top: 0; padding: 0.4rem 0.9rem; }
+  .ui-nav {
+    order: 3;
+    flex: 0 0 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0 0.6rem 0.5rem;
+    overflow: auto hidden;
+  }
+  .ui-nav-group { display: flex; align-items: center; gap: 0.25rem; margin: 0; }
+  .ui-nav-item, .ui-nav-heading { width: auto; flex: none; white-space: nowrap; margin: 0; }
+}

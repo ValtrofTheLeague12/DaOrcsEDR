@@ -1,0 +1,4 @@
+name: edr_capa
+description: "EDR - capa on its own, so a large file can run out of time without losing the rest"
+
+phases: [capa]

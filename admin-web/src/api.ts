@@ -14,6 +14,8 @@ import type {
   AgentFleetEntry,
   AgentFleetMutation,
   AgentFleetSnapshot,
+  EdrBlocklistResult, EdrSettingsSnapshot,
+  EdrSnapshot,
   ArtifactExportJob,
   ArtifactLinks,
   ArtifactSettings,
@@ -88,7 +90,30 @@ import type {
 // cookie is stored and replayed on subsequent calls. Without it the cookie is
 // dropped and every poll would bounce on 401.
 
+//
+// The server keeps the last answer of its slow status routes, and hands it over
+// at once to a caller that says an answer a few seconds old will do. Timed polls
+// and a page's first draw say so, through `recent()`. A Refresh button, and the
+// re-read after an action, do not: those wait for a real check.
+
+let recentOk = false
+
+/** Run one api call, accepting the server's last answer if it has one. */
+export function recent<T>(call: () => Promise<T>): Promise<T> {
+  // json() reads the flag before its first await, so it only ever applies to
+  // the request this call starts.
+  recentOk = true
+  try {
+    return call()
+  } finally {
+    recentOk = false
+  }
+}
+
 async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const headers = recentOk && !init
+    ? { 'X-Allow-Stale': '1' }
+    : init?.headers
   // Every endpoint here is a live probe or a mutation. Letting the browser
   // reuse a GET from its cache is how the dashboard kept showing the old
   // .env addresses and the old service state after they had changed.
@@ -96,6 +121,7 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
     credentials: 'same-origin',
     cache: 'no-store',
     ...init,
+    headers,
   })
   const body = await res.json().catch(() => ({}))
   if (!res.ok) {
@@ -104,6 +130,13 @@ async function json<T>(path: string, init?: RequestInit): Promise<T> {
   }
   return body as T
 }
+
+const post = (path: string, body: unknown) =>
+  json<{ ok: boolean }>(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 
 export interface AuthState {
   required: boolean
@@ -148,7 +181,10 @@ export const auth = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
     }),
-  logout: () => json<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  logout: () => {
+    lastSeen.clear()
+    return json<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })
+  },
 }
 
 export const api = {
@@ -223,6 +259,34 @@ export const api = {
   // (%APPDATA%/IAProject/agents.json), not the repo: which machines a console
   // watches is per-install. Probes are live HTTP calls, so this poll is slower
   // than the local ones.
+  // The EDR queue and its runs. The four writes throw with the server's reason.
+  edr: () => json<EdrSnapshot>('/api/edr'),
+  edrAnalyse: (body: {
+    sha256: string; dynamic: boolean; internet?: boolean; seconds?: number
+  }) => post('/api/edr/analyse', body),
+  edrStop: () => post('/api/edr/stop', {}),
+  edrVerdict: (sha256: string, verdict: 'malicious' | 'benign', reason: string) =>
+    post('/api/edr/verdict', { sha256, verdict, reason }),
+  edrCommand: (body: { action: 'kill' | 'isolate' | 'release'; agent_id?: string; alert_id?: string }) =>
+    post('/api/edr/command', body),
+  edrShare: (run: string, on: boolean) => post('/api/edr/share', { run, on }),
+  edrBlockHashes: (text: string) =>
+    post('/api/edr/blocklist', { action: 'add', text }) as Promise<{ ok: boolean } & EdrBlocklistResult>,
+  edrAllowHash: (sha256: string) => post('/api/edr/blocklist', { action: 'remove', sha256 }),
+  edrUpload: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return json<{ ok: boolean; sha256: string }>('/api/edr/upload', { method: 'POST', body: form })
+  },
+  edrDismissAlert: (id: string) => post('/api/edr/alerts/dismiss', { id }),
+  edrStartReceiver: (restart = false) => post('/api/edr/receiver', { restart }),
+  edrSettings: () => json<EdrSettingsSnapshot>('/api/edr/settings'),
+  saveEdrSettings: (patch: Record<string, unknown>) =>
+    json<EdrSettingsSnapshot>('/api/edr/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    }),
   agentFleet: () => json<AgentFleetSnapshot>('/api/network/agents'),
   addAgent: async (name: string, url: string) => {
     const res = await fetch('/api/network/agents', {
@@ -1020,6 +1084,59 @@ containerBuild: (project: string) =>
     }),
 }
 
+/**
+ * Call `run` every `intervalMs` while somebody can see the page.
+ *
+ * A hidden tab is left alone and catches up the moment it is shown again. A
+ * call that is still waiting is never joined by a second one: on a lab with a
+ * powered-off VM the answers took longer than the interval, so requests piled
+ * up behind each other. Returns the function that stops it.
+ */
+export function every(run: () => Promise<unknown>, intervalMs: number): () => void {
+  let busy = false
+  let last = Date.now()
+  const step = async () => {
+    if (busy || document.visibilityState !== 'visible') return
+    busy = true
+    last = Date.now()
+    try {
+      await recent(run)
+    } catch {
+      // Reported by the caller's own state; the next turn tries again.
+    } finally {
+      busy = false
+    }
+  }
+  const id = window.setInterval(() => void step(), intervalMs)
+  const shown = () => {
+    if (Date.now() - last >= intervalMs) void step()
+  }
+  document.addEventListener('visibilitychange', shown)
+  return () => {
+    window.clearInterval(id)
+    document.removeEventListener('visibilitychange', shown)
+  }
+}
+
+// What each page showed last, so going back to it draws at once and corrects
+// itself when the new answer lands. Keyed by the api function, whose identity
+// is fixed; a call site that passes an inline arrow gets a new key every time
+// and simply starts empty, as before.
+const lastSeen = new Map<unknown, { at: number; data: unknown }>()
+const LAST_SEEN_MS = 5 * 60_000
+const LAST_SEEN_MAX = 40
+
+function remembered<T>(fn: unknown): T | null {
+  const hit = lastSeen.get(fn)
+  return hit && Date.now() - hit.at < LAST_SEEN_MS ? (hit.data as T) : null
+}
+
+function remember(fn: unknown, data: unknown): void {
+  lastSeen.delete(fn)
+  lastSeen.set(fn, { at: Date.now(), data })
+  if (lastSeen.size > LAST_SEEN_MAX) lastSeen.delete(lastSeen.keys().next().value)
+}
+
 // Poll a probe-returning endpoint, skipping ticks while the tab is hidden so a
 // backgrounded tab is not holding six connection timeouts open every interval.
 export function usePoll<T>(
@@ -1039,9 +1156,9 @@ export function usePoll<T>(
    */
   mutate: (next: T | null | ((prev: T | null) => T | null)) => void
 } {
-  const [data, setData] = useState<T | null>(null)
+  const [data, setData] = useState<T | null>(() => remembered<T>(fn))
   const [error, setError] = useState<string | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(data === null)
   const [tick, setTick] = useState(0)
 
   // `fn` is held in a ref rather than listed as an effect dependency, and that
@@ -1063,9 +1180,11 @@ export function usePoll<T>(
   useEffect(() => {
     let cancelled = false
     const run = async () => {
+      const call = fnRef.current
       try {
-        const next = await fnRef.current()
+        const next = await call()
         if (!cancelled) {
+          remember(call, next)
           setData(next)
           setError(null)
         }
@@ -1075,13 +1194,12 @@ export function usePoll<T>(
         if (!cancelled) setLoading(false)
       }
     }
-    void run()
-    const id = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void run()
-    }, intervalMs)
+    // Pressing Refresh asks for a real check; opening the page does not.
+    void (tick === 0 ? recent(run) : run())
+    const stop = every(run, intervalMs)
     return () => {
       cancelled = true
-      window.clearInterval(id)
+      stop()
     }
     // `tick` is the manual-refresh lever.
   }, [intervalMs, tick])

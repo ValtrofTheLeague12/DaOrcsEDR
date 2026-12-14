@@ -715,6 +715,8 @@ class StixServer:
                 "sections": details["sections"],
                 "asm": details["asm"],
                 "asm_truncated": details["asm_truncated"],
+                # Only bundles the EDR page put here have this.
+                "edr": manifest.get("edr"),
                 "artifacts_url": f"/artifact/{quote(artifact_name)}",
                 "download_url": f"/download/{quote(artifact_name)}",
             })

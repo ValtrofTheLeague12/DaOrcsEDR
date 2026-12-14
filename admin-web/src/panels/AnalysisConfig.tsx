@@ -491,10 +491,7 @@ export default function AnalysisSettings() {
               Applies to every analysis
             </h2>
             <p className="mt-1 max-w-3xl text-xs text-default-500">
-              These settings reach every run, whichever pipeline it uses. When
-              one is set here it overrides that pipeline's own value; when it is
-              not set, the pipeline decides, and failing that the analyzer's
-              built-in default applies.
+              Used by every run. A value set here overrides the pipeline's own.
             </p>
             <p className="mt-2 font-mono text-[11px] text-default-500">
               .env / shell &nbsp;&lt;&nbsp; pipeline environment: &nbsp;&lt;&nbsp;{' '}
@@ -644,11 +641,7 @@ export default function AnalysisSettings() {
           MEGA upload and protection
         </h3>
         <p className="mb-4 text-xs text-default-500">
-          Where finished runs put their evidence, and whether it is wrapped in
-          a password-protected zip before it leaves. A key set here overrides{' '}
-          <code className="font-mono">config/artifacts.yaml</code>; clear one
-          and the file's copy decides again. This page holds the whole upload
-          decision - nothing about it is editable anywhere else.
+          Where finished runs put their evidence, and whether it is encrypted.
         </p>
         <div className="grid grid-cols-1 gap-2 xl:grid-cols-2">
           {megaFlags.map((option) => (
@@ -910,11 +903,7 @@ export default function AnalysisSettings() {
         <div>
           <h3 className="text-sm font-semibold text-default-700">Hardening</h3>
           <p className="mt-1 max-w-3xl text-xs text-default-500">
-            A build-time setting, not a run-time one. These four switches decide
-            how the analyzer is compiled; they take effect at the{' '}
-            <b>next build</b> and change nothing about a run already in progress.
-            They live here because what they describe is the binary every
-            analysis on this machine will execute.
+            How the analyzer is compiled. Used by the next build.
           </p>
         </div>
         {hardeningError && (
@@ -938,11 +927,7 @@ export default function AnalysisSettings() {
       </div>
 
       <p className="text-[11px] text-default-400">
-        Read once at startup by{' '}
-        <code className="font-mono">src/main/analysis_config.cpp</code>. Changes
-        apply to the next run, not to a run already in progress. A setting
-        cleared here becomes editable on <strong>Pipelines Configuration</strong>{' '}
-        again — the two pages never offer the same key.
+        Changes apply to the next run.
       </p>
     </div>
   )

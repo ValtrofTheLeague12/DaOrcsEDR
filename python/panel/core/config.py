@@ -93,11 +93,12 @@ PANEL_PORT_DEFAULT = 60100
 # /api/overview, /api/stats and /api/docs each ran their own pass, that was paid
 # three times over on a cold load.
 #
-# Loopback gets a tight budget; a routable address gets a longer one because a
-# host that is genuinely booting will take seconds to answer its first connect,
-# and calling that "down" would be a lie.
+# Loopback gets a tight budget; a routable address gets a little more. Three
+# seconds covers the first retransmit of a lost packet (sent after one second)
+# on a network where a live VM answers in milliseconds. A VM that is still
+# booting shows as down until the next poll a few seconds later.
 PANEL_TIMEOUT = 2.5
-PANEL_TIMEOUT_REMOTE = 6.0
+PANEL_TIMEOUT_REMOTE = 3.0
 
 VBOXMANAGE = Path(r"C:\Program Files\Oracle\VirtualBox\VBoxManage.exe")
 

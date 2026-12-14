@@ -3,7 +3,7 @@ import { Alert } from '@heroui/react/alert'
 import { Button } from '@heroui/react/button'
 import { Card } from '@heroui/react/card'
 import { Chip } from '@heroui/react/chip'
-import { api, usePoll } from '../api'
+import { api, every, recent, usePoll } from '../api'
 import Icon from '../components/Icon'
 import CommandLine from '../components/CommandLine'
 import CopyButton from '../components/CopyButton'
@@ -321,8 +321,7 @@ function PipelineDetail({ pipeline, catalog }: { pipeline: PipelineConfig; catal
                 ))}
               </dl>
               <p className="mt-1.5 text-[10px] text-default-400">
-                Exported into the process before any phase runs, so child services inherit it.
-                Values whose name looks like a credential are masked here.
+                Environment for every phase. Secrets are masked.
               </p>
             </div>
           )}
@@ -465,8 +464,7 @@ function GlobalOptionCard({
         </p>
       )}
       <p className="mt-1 text-[11px] text-default-500">
-        Applies to this pipeline and every other one. Change it on Analysis
-        Configuration; this page cannot, because the global value wins.
+        Set for every pipeline on Analysis Configuration.
       </p>
     </div>
   )
@@ -670,15 +668,7 @@ function PipelineOptions({
               <p className="text-[12px] font-semibold text-foreground">
                 YARA rule generation
               </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-default-500">
-                Adds a <code className="font-mono">yara_gen</code> phase that runs
-                yarGen-Go on the sample and writes new rules to{' '}
-                <code className="font-mono">yara_gen/&lt;sample&gt;_generated.yar</code>.
-                Different from the existing <code className="font-mono">yara</code>{' '}
-                phase, which asks whether the sample matches rules you already
-                have. It is inserted before <code className="font-mono">export</code>{' '}
-                so the rule file is part of the artifact set.
-              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-default-500">Writes new YARA rules for the sample with yarGen-Go.</p>
               <p className="mt-1.5 text-[11px] text-default-400">
                 Adds roughly two minutes to a run on a small sample, and the
                 output is unreviewed — validate before deploying it.
@@ -917,9 +907,9 @@ export default function AnalysisConfig() {
       api.utilsOverview()
         .then((u) => { if (!cancelled) setYargen(u.yargen) })
         .catch(() => undefined)
-    void load()
-    const id = window.setInterval(load, 120000)
-    return () => { cancelled = true; window.clearInterval(id) }
+    void recent(load)
+    const stop = every(load, 120000)
+    return () => { cancelled = true; stop() }
   }, [])
   // The two "ago" labels below describe a fixed timestamp, so they tick on their
   // own clock rather than waiting for the next payload. Called for the re-render
@@ -942,10 +932,7 @@ export default function AnalysisConfig() {
         <div>
           <h2 className="page-title">Pipelines Configuration</h2>
           <p className="mt-1 text-[11px] text-default-500">
-            The pipelines and upload options the analyzer reads. Options are written into the same
-            YAML the analyzer loads, and every edit is validated against the analyzer's own rules
-            before it replaces anything. Settings that apply to <em>every</em> run live on Analysis
-            Configuration and win over anything set here.
+            Settings on Analysis Configuration win over these.
           </p>
         </div>
         <div className="flex items-center gap-3">

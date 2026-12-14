@@ -23,6 +23,24 @@ What this script guarantees (each one fixes a problem found in review):
     deployable threshold was never measured.)
   * bagging_fraction only takes effect together with bagging_freq >= 1; both
     are now set. Capacity is bounded (num_leaves, min_data_in_leaf, lambda_l2).
+  * Early stopping watches `auc` - the FIRST entry of `metric` - because that
+    is what the report quotes. Watching binary_logloss instead selected trees
+    for a different objective than the one being scored.
+  * The operating threshold is chosen on the upper CONFIDENCE bound of the
+    validation FPR (Clopper-Pearson, --threshold-conf), not the point estimate.
+    An observed 0.5% over ~15k benign files has a 95% upper bound of ~0.56%,
+    which is how a validation-chosen threshold measured 0.72% on test. A slice
+    too small to certify the bound at all falls back to the point estimate
+    with a warning rather than shipping a threshold that flags nothing.
+  * --time-folds N runs expanding-window validation over N+1 whole weekly
+    blocks: fold i fits on the oldest i+1 blocks and validates on the next one,
+    so every out-of-fold score comes from a model that never saw that week (nor
+    the file's duplicate - the blocks only hold deduplicated rows). The folds
+    decide how many rounds the final model trains (their median best iteration,
+    no early stopping), which keeps the newest block out of the training loop
+    entirely; that block - 25% of the rows instead of 15% - then picks the
+    threshold, and the pooled out-of-fold threshold is kept beside it as a
+    cross-check on how far the fold models' score scale has drifted.
   * The 2,568-column EMBER v3 layout is never reordered or trimmed. The static
     analyzer supplies the `histogram` and `byteentropy` columns at inference
     (predict.py --analysis), so this script also measures how much the score
@@ -58,7 +76,10 @@ SEED = 0xE8B3
 DEFAULT_PARAMS: dict[str, object] = {
     "boosting_type": "gbdt",
     "objective": "binary",
-    "metric": ["binary_logloss", "auc"],   # early stopping watches the first
+    "metric": ["auc", "binary_logloss"],   # early stopping watches the first:
+                                           # ROC-AUC / TPR at the FPR budget is
+                                           # the reported headline, so that is
+                                           # what must pick the trees
     "num_iterations": 2000,
     "learning_rate": 0.05,
     "num_leaves": 127,
@@ -236,6 +257,58 @@ def time_split(meta: list[dict] | None, keep: np.ndarray,
     return keep[~mask], keep[mask]
 
 
+def time_blocks(meta: list[dict] | None, keep: np.ndarray,
+                n_blocks: int) -> list[np.ndarray] | None:
+    """Cut the deduplicated rows into `n_blocks` contiguous TIME blocks.
+
+    blocks[0] is the oldest weekly chunk(s), blocks[-1] the newest; every block
+    is a whole number of chunks, so no week is ever split across a boundary.
+
+    Returns None when the sidecar cannot support a time ordering (missing
+    `source`, fewer chunks than blocks) - the caller then falls back to the
+    single time split. The greedy cut balances ROWS (a small validation block
+    would give a noisy threshold); when lumpy chunk sizes make an exact cut
+    impossible it falls back to an even cut over the chunk names, which always
+    yields exactly `n_blocks` non-empty blocks.
+    """
+    if n_blocks < 2 or meta is None or "source" not in meta[int(keep[0])]:
+        return None
+    sources = [meta[int(i)].get("source", "") for i in keep]
+    counts = Counter(sources)
+    order = sorted(counts)             # chunk names sort chronologically
+    if len(order) < n_blocks:
+        log.warning("[!] only %d weekly chunks for %d blocks: cannot build "
+                    "rolling folds", len(order), n_blocks)
+        return None
+
+    target = len(keep) / n_blocks
+    groups: list[list[str]] = [[] for _ in range(n_blocks)]
+    acc = [0] * n_blocks
+    b = 0
+    for i, s in enumerate(order):
+        # close the current block once it holds its share of the rows, but
+        # never at the cost of leaving a later block without a chunk
+        if (b < n_blocks - 1 and acc[b] >= target
+                and len(order) - i >= n_blocks - b - 1):
+            b += 1
+        groups[b].append(s)
+        acc[b] += counts[s]
+    if any(not g for g in groups):     # lumpy chunks: even cut instead
+        log.info("[!] week sizes too uneven for a row-balanced cut; using an "
+                 "even split over the %d chunks", len(order))
+        groups = [list(g) for g in np.array_split(order, n_blocks)]
+
+    out: list[np.ndarray] = []
+    for g in groups:
+        gs = set(g)
+        rows = np.fromiter((s in gs for s in sources), dtype=bool,
+                           count=len(keep))
+        out.append(keep[rows])
+    log.info("[*] %d time blocks: %s", n_blocks,
+             ", ".join(f"{len(b):,}" for b in out))
+    return out
+
+
 # --------------------------------------------------------------------------- #
 # Scoring
 # --------------------------------------------------------------------------- #
@@ -252,15 +325,54 @@ def score(booster, X, rows: np.ndarray | None = None,
     return out
 
 
-def pick_threshold(y, scores, max_fpr: float) -> float:
+def _fpr_upper_bound(fp, n: int, conf: float) -> np.ndarray:
+    """Clopper-Pearson upper confidence bound on a binomial false-positive rate.
+
+    The FPR budget is a *budget*: the observed rate is a point estimate with
+    sampling error, and the threshold is chosen exactly where that error is
+    largest (the few allowed false positives). Bounding instead of observing
+    is what makes a validation-chosen threshold hold the budget on unseen
+    weeks.
+    """
+    from scipy.stats import beta
+    fp = np.asarray(fp, dtype=np.int64)
+    out = np.ones(fp.shape, dtype=np.float64)
+    head = fp < n                      # fp == n: the bound is 1 by definition
+    out[head] = beta.ppf(conf, fp[head] + 1, n - fp[head])
+    return out
+
+
+def pick_threshold(y, scores, max_fpr: float,
+                   conf: float | None = None) -> float:
     """Smallest threshold whose FPR stays within the budget (TPR peaks there).
 
     drop_intermediate=False so the point is exact, not a collinear shortcut.
+
+    With `conf` set (e.g. 0.95) the budget is applied to the Clopper-Pearson
+    UPPER bound of the FPR rather than to the observed rate, so the cut is
+    conservative by exactly the sampling error of the validation slice. When
+    the slice is too small to certify the bound at all (under ~600 benign
+    files for a 0.5% budget), it falls back to the observed-rate cut with a
+    warning: a threshold that flags nothing is not a usable model.
     """
     from sklearn.metrics import roc_curve
+    y = np.asarray(y)
+    scores = np.asarray(scores)
     fpr, _tpr, thr = roc_curve(y, scores, drop_intermediate=False)
-    ok = np.where(fpr <= max_fpr)[0]
-    t = float(thr[ok[-1]])
+    neg = int((y == 0).sum())
+    if conf is None or neg == 0:
+        ok = np.where(fpr <= max_fpr)[0]
+    else:
+        # roc_curve reports fpr as fp/neg exactly, so the counts round back.
+        upper = _fpr_upper_bound(np.rint(fpr * neg).astype(np.int64), neg, conf)
+        ok = np.where(upper <= max_fpr)[0]
+        if ok.size == 0:
+            log.warning("[!] %d benign files cannot certify FPR <= %g at %.0f%% "
+                        "confidence (not even zero false positives would hold "
+                        "it); falling back to the observed-rate cut, which "
+                        "cannot carry that guarantee", neg, max_fpr, conf * 100)
+            ok = np.where(fpr <= max_fpr)[0]
+    t = float(thr[ok[-1]]) if ok.size else float("nan")
     if not np.isfinite(t):          # nothing can be flagged inside the budget
         t = float(np.nextafter(float(np.max(scores)), np.inf))
     return t
@@ -354,19 +466,40 @@ def fit_booster(params: dict, Xf: np.ndarray, yf: np.ndarray,
                      valid_sets=[dva], valid_names=["val"], callbacks=cbs)
 
 
-def prepare(args, X, y, meta):
-    """dedup -> time split -> RAM copies. Shared by the grid and the real run."""
+def prepare(args, X, y, meta, n_blocks: int = 0):
+    """dedup -> time split -> row indices. Shared by the grid and the real run.
+
+    With n_blocks >= 2 the deduplicated rows are cut into that many whole
+    weekly blocks instead of a fit/validation pair: fit becomes every block
+    except the newest, validation becomes the newest, and `blocks` is returned
+    so the caller can run expanding-window folds over the same partition
+    (--val-frac is then ignored). `blocks` is None when only the plain split
+    could be built, in which case the caller falls back to a single split.
+    """
     if args.no_dedup:
         keep, dstats = np.arange(len(y)), {"rows": len(y), "kept": len(y),
                                            "deduplicated": False}
         log.warning("[!] --no-dedup: duplicate files stay in train/validation")
     else:
         keep, dstats = dedupe_rows(meta, y, "train")
-    fit_rows, val_rows = time_split(meta, keep, args.val_frac)
+    blocks = None
+    if n_blocks >= 2:
+        blocks = time_blocks(meta, keep, n_blocks)
+        if blocks is None:
+            log.warning("[!] time blocks unavailable; falling back to the "
+                        "single time split")
+    if blocks is not None:
+        fit_rows = np.concatenate(blocks[:-1])
+        val_rows = blocks[-1]
+        log.info("[*] split: %d time blocks - %s fit rows, newest block "
+                 "(%s rows) validates", len(blocks), f"{len(fit_rows):,}",
+                 f"{len(val_rows):,}")
+    else:
+        fit_rows, val_rows = time_split(meta, keep, args.val_frac)
     if len(np.unique(y[val_rows])) < 2 or len(np.unique(y[fit_rows])) < 2:
         log.error("fit or validation slice is single-class; adjust --val-frac")
         raise SystemExit(1)
-    return fit_rows, val_rows, dstats
+    return fit_rows, val_rows, dstats, blocks
 
 
 def run_grid(args) -> int:
@@ -383,7 +516,7 @@ def run_grid(args) -> int:
 
     X, y = load_split(args.vectors, "train")
     meta = load_meta(args.vectors, "train", len(y))
-    fit_rows, val_rows, _ = prepare(args, X, y, meta)
+    fit_rows, val_rows, _, _ = prepare(args, X, y, meta)
     cap = int(args.grid_max_rows or 0)
     if cap and len(fit_rows) > cap:
         rng = np.random.default_rng(SEED)
@@ -430,6 +563,66 @@ def run_grid(args) -> int:
                    encoding="utf-8")
     log.info("[+] grid report -> %s", out)
     return 0
+
+
+# --------------------------------------------------------------------------- #
+# Rolling time folds
+# --------------------------------------------------------------------------- #
+
+def run_time_folds(params: dict, X, y, Xc, c_train, blocks: list[np.ndarray],
+                   args) -> dict | None:
+    """Expanding-window validation over the whole weekly blocks.
+
+    Fold i fits on blocks 0..i (plus the challenge rows that join training) and
+    validates on block i+1, so every out-of-fold score comes from a model that
+    never saw that week - and, because the blocks only hold deduplicated rows,
+    never saw the file's duplicate either.
+
+    Those pooled scores are kept as a CROSS-CHECK on the operating threshold:
+    they estimate where a threshold must sit for models of this family, and the
+    gap between that and the newest-block cut measures how far the fold models'
+    score scale has drifted from the final model's. The shipped threshold
+    itself comes from the final model on the newest block - which no model that
+    fitted anything has seen - because a threshold has to be picked on the
+    model that will apply it.
+
+    Returns None when no fold could be run, so the caller can fall back to the
+    single split instead of dying.
+    """
+    oof = np.full(len(y), np.nan, dtype=np.float64)
+    records: list[dict] = []
+    n_folds = len(blocks) - 1
+    for i in range(n_folds):
+        fit_rows = np.concatenate(blocks[: i + 1])
+        val_rows = blocks[i + 1]
+        if len(np.unique(y[fit_rows])) < 2 or len(np.unique(y[val_rows])) < 2:
+            log.warning("[!] fold %d/%d skipped: single-class slice", i + 1,
+                        n_folds)
+            continue
+        Xf, yf = take(X, fit_rows), y[fit_rows]
+        if c_train is not None and len(c_train):
+            Xf = np.vstack([Xf, take(Xc, c_train)])
+            yf = np.concatenate([yf, np.ones(len(c_train), dtype=yf.dtype)])
+        Xv, yv = take(X, val_rows), y[val_rows]
+        log.info("[*] fold %d/%d: fit %s files, validate %s files", i + 1,
+                 n_folds, f"{len(yf):,}", f"{len(yv):,}")
+        t0 = time.time()
+        booster = fit_booster(params, Xf, yf, Xv, yv, args.early_stopping)
+        train_s = time.time() - t0
+        scores = score(booster, Xv)
+        oof[val_rows] = scores
+        res = _summarise(yv, scores, f"fold {i + 1}/{n_folds}", args.max_fpr)
+        res.update({"fit_files": int(len(yf)),
+                    "trees": int(booster.best_iteration or booster.num_trees()),
+                    "best_iteration": int(booster.best_iteration or 0),
+                    "train_seconds": round(train_s, 1)})
+        records.append(res)
+        del Xf, Xv                    # ~1.3 GB per fold: release before the next
+    if not records:
+        return None
+    iters = [r["best_iteration"] or r["trees"] for r in records]
+    return {"oof": oof, "folds": records,
+            "best_iteration": int(round(float(np.median(iters))))}
 
 
 # --------------------------------------------------------------------------- #
@@ -562,10 +755,30 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--skew-rows", type=int, default=50_000,
                     help="Test rows used for the analyzer-column skew check. "
                          "0 skips it.")
+    ap.add_argument("--time-folds", type=int, default=0,
+                    help="Rolling expanding-window validation folds over whole "
+                         "weekly chunks (N folds over N+1 blocks; needs >= 2). "
+                         "The folds fix the final model's round count (median "
+                         "best iteration, no early stopping) and pool "
+                         "out-of-fold scores as a threshold cross-check. "
+                         "0 (default) = single split.")
+    ap.add_argument("--threshold-conf", type=float, default=0.95,
+                    help="Confidence level for the Clopper-Pearson upper bound "
+                         "on FPR used when choosing the operating threshold. "
+                         "0 disables the bound (plain observed FPR).")
     args = ap.parse_args(argv)
 
     mllog.setup("train")
     log.debug("args: %s", args)
+
+    thr_conf = args.threshold_conf if 0.0 < args.threshold_conf < 1.0 else None
+    if args.threshold_conf != 0.0 and thr_conf is None:
+        log.warning("[!] --threshold-conf must be 0 (disable) or in (0,1); "
+                    "confidence bound disabled")
+    if args.time_folds == 1:
+        log.warning("[!] --time-folds needs at least 2 folds; using the "
+                    "single time split instead")
+        args.time_folds = 0
 
     if args.grid_json:
         return run_grid(args)
@@ -586,7 +799,8 @@ def main(argv: list[str] | None = None) -> int:
 
     X, y = load_split(args.vectors, "train")
     meta = load_meta(args.vectors, "train", len(y))
-    fit_rows, val_rows, dstats = prepare(args, X, y, meta)
+    n_blocks = args.time_folds + 1 if args.time_folds >= 2 else 0
+    fit_rows, val_rows, dstats, blocks = prepare(args, X, y, meta, n_blocks)
 
     Xte = yte = None
     if (args.vectors / "X_test.npy").exists():
@@ -611,6 +825,17 @@ def main(argv: list[str] | None = None) -> int:
         log.info("[*] challenge: %d rows join training, %d held out for evasion "
                  "scoring", len(c_train), len(c_eval))
 
+    # Rolling folds run BEFORE the final model's matrices are copied into RAM,
+    # so the fold copies are released (function scope) before the big one.
+    cv = None
+    if blocks is not None and args.time_folds >= 2:
+        log.info("[*] rolling validation: %d folds over %d weekly blocks",
+                 args.time_folds, len(blocks))
+        cv = run_time_folds(params, X, y, Xc, c_train, blocks, args)
+        if cv is None:
+            log.warning("[!] no usable time fold; falling back to early "
+                        "stopping on the newest block")
+
     Xf, yf = take(X, fit_rows), y[fit_rows]
     if c_train is not None and len(c_train):
         Xf = np.vstack([Xf, take(Xc, c_train)])
@@ -619,10 +844,22 @@ def main(argv: list[str] | None = None) -> int:
     log.info("[*] fit %s files (%s malicious) / validate %s files (%s malicious)",
              f"{len(yf):,}", f"{int(yf.sum()):,}", f"{len(yv):,}",
              f"{int(yv.sum()):,}")
-    log.info("[*] training: %s", params)
+
+    fit_params = dict(params)
+    patience = args.early_stopping
+    if cv is not None:
+        # The folds already decided how many rounds this data wants. Training a
+        # fixed count keeps the newest block out of the training loop entirely:
+        # early stopping on it would let it pick its own rounds after all.
+        fit_params["num_iterations"] = cv["best_iteration"]
+        patience = 0
+        log.info("[*] final model: %d rounds (median best iteration of %d "
+                 "folds), early stopping off", cv["best_iteration"],
+                 len(cv["folds"]))
+    log.info("[*] training: %s", fit_params)
 
     t0 = time.time()
-    booster = fit_booster(params, Xf, yf, Xv, yv, args.early_stopping)
+    booster = fit_booster(fit_params, Xf, yf, Xv, yv, patience)
     train_s = time.time() - t0
     n_trees = int(booster.best_iteration or booster.num_trees())
     log.info("[+] trained in %.1fs, %d trees kept (best iteration %s of %d)",
@@ -636,7 +873,7 @@ def main(argv: list[str] | None = None) -> int:
 
     metrics: dict[str, object] = {
         "params": {k: (list(v) if isinstance(v, (list, tuple)) else v)
-                   for k, v in params.items()},
+                   for k, v in fit_params.items()},
         "train_seconds": round(train_s, 2),
         "trees": n_trees,
         "best_iteration": int(booster.best_iteration or 0),
@@ -646,27 +883,105 @@ def main(argv: list[str] | None = None) -> int:
                            for n, o, d in layout()],
         "max_fpr_target": args.max_fpr,
         "data": {"train_dedup": dstats, "fit_files": int(len(yf)),
-                 "validation_files": int(len(yv)), "val_frac": args.val_frac,
+                 "validation_files": int(len(yv)),
+                 "split": (f"time blocks ({len(blocks)} blocks, --val-frac "
+                           "ignored)" if blocks else "time split"),
+                 "val_frac": args.val_frac,
+                 "time_folds": int(args.time_folds),
                  "challenge_train_rows": int(len(c_train)) if c_train is not None else 0},
     }
 
-    # Validation (newest unseen weeks) picks the operating threshold.
+    # Validation (the newest unseen weeks) picks the operating threshold. With
+    # folds that block is 25% of the rows instead of 15%, and the final model
+    # trains a fixed round count, so nothing about it can adapt to this block -
+    # the cut is genuinely made on data the fitted model has never influenced.
+    # Either way the cut is taken on the FPR budget's upper CONFIDENCE bound
+    # rather than the point estimate: an observed 0.5% over ~15k benign files
+    # has a 95% upper bound of ~0.56%, which is how a validation-chosen
+    # threshold ended up measuring 0.72% on test.
     val_res, val_scores = evaluate(booster, Xv, yv, "validation (newest weeks)",
                                    args.max_fpr)
-    op_thr = pick_threshold(yv, val_scores, args.max_fpr)
+    thr_y, thr_s = yv, val_scores
+    op_thr = pick_threshold(thr_y, thr_s, args.max_fpr, conf=thr_conf)
+    neg = int((thr_y == 0).sum())
+    fp = int(((thr_s >= op_thr) & (thr_y == 0)).sum())
+    # Was the bound actually applied? It is monotone in fp, so it applies iff
+    # even zero false positives would certify the budget on this slice.
+    if thr_conf is None or neg == 0:
+        method = "observed FPR point estimate"
+    elif float(_fpr_upper_bound(np.array([0]), neg, thr_conf)[0]) <= args.max_fpr:
+        method = "clopper-pearson upper bound on FPR"
+    else:
+        method = ("observed FPR point estimate (slice too small to certify "
+                  "the bound)")
+    tpr_op, fpr_op = rates_at(yv, val_scores, op_thr)
+    thr_src = f"validation: newest {len(thr_y):,} files, held out of training"
     val_res["operating_threshold"] = op_thr
+    val_res["tpr_at_operating_threshold"] = tpr_op
+    val_res["fpr_at_operating_threshold"] = fpr_op
     metrics["validation"] = val_res
     metrics["operating_threshold"] = op_thr
-    log.info("[+] operating threshold %.6f chosen on validation (FPR<=%g)",
-             op_thr, args.max_fpr)
+    metrics["threshold_selection"] = {
+        "source": thr_src,
+        "confidence": thr_conf,
+        "method": method,
+        "files_scored": int(len(thr_y)),
+        "benign_files": neg,
+        "false_positives_at_threshold": fp,
+        "observed_fpr_at_threshold": fp / max(1, neg),
+    }
+    log.info("[+] operating threshold %.6f chosen on %s (%s)",
+             op_thr, thr_src, method)
+
+    if cv is not None:
+        tprs = [f["tpr_at_max_fpr"] for f in cv["folds"]
+                if f.get("tpr_at_max_fpr") is not None]
+        aucs = [f["roc_auc"] for f in cv["folds"] if f.get("roc_auc") is not None]
+        metrics["cv"] = {
+            "folds": len(cv["folds"]),
+            "blocks": len(blocks),
+            "best_iteration_median": cv["best_iteration"],
+            "tpr_at_max_fpr_mean": float(np.mean(tprs)) if tprs else None,
+            "tpr_at_max_fpr_min": float(np.min(tprs)) if tprs else None,
+            "tpr_at_max_fpr_max": float(np.max(tprs)) if tprs else None,
+            "roc_auc_mean": float(np.mean(aucs)) if aucs else None,
+            "per_fold": [{k: f[k] for k in
+                          ("fit_files", "n", "trees", "roc_auc",
+                           "average_precision", "tpr_at_max_fpr",
+                           "fpr_at_max_fpr", "train_seconds")}
+                         for f in cv["folds"]],
+        }
+        if tprs:
+            log.info("[+] folds: TPR@FPR<=%g mean %.4f [%.4f, %.4f] over %d "
+                     "folds; median best iteration %d", args.max_fpr,
+                     float(np.mean(tprs)), float(np.min(tprs)),
+                     float(np.max(tprs)), len(cv["folds"]),
+                     cv["best_iteration"])
+        # Cross-check: where the threshold would sit if it were chosen on the
+        # pooled out-of-fold scores instead. The gap to the shipped cut is the
+        # score-scale drift between the fold models and the final model - the
+        # reason the pooled value is recorded and not applied.
+        seen = np.isfinite(cv["oof"])
+        oof_thr = pick_threshold(y[seen], cv["oof"][seen], args.max_fpr,
+                                 conf=thr_conf)
+        metrics["cv"]["operating_threshold_pooled_oof"] = oof_thr
+        metrics["cv"]["operating_threshold_gap"] = round(oof_thr - op_thr, 6)
+        log.info("[+] pooled out-of-fold threshold %.6f (cross-check; shipped "
+                 "cut is %.6f, gap %+.4f)", oof_thr, op_thr, oof_thr - op_thr)
+        if abs(oof_thr - op_thr) > 0.05:
+            log.warning("[!] the fold models and the final model disagree on "
+                        "score scale by %.3f at the threshold: trust the "
+                        "shipped cut, and treat the fold TPRs as a range "
+                        "rather than a point", oof_thr - op_thr)
 
     if Xte is not None:
         metrics["test"], _ = evaluate(booster, Xte, yte, "test", args.max_fpr,
                                       op_threshold=op_thr)
         metrics["test"]["note"] = (
-            "operating_threshold was chosen on validation and only applied "
-            "here; oracle_threshold is the test-selected value (optimistic, "
-            "kept for comparison with older reports)")
+            "operating_threshold was chosen on validation (the newest weeks, "
+            "held out of training) and only applied here; oracle_threshold is "
+            "the test-selected value (optimistic, kept for comparison with "
+            "older reports)")
         if args.skew_rows:
             metrics["analyzer_skew"] = analyzer_skew_check(
                 booster, Xte, op_thr, args.skew_rows)

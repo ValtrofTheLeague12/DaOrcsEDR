@@ -1,5 +1,5 @@
 DaOrcs Endpoint Agent - Terms of Service and Data Handling Notice
-Version 0.2.0
+Version 0.13.0
 
 PLEASE READ THIS NOTICE IN FULL BEFORE INSTALLING.
 
@@ -24,13 +24,16 @@ installation stops without changing this computer.
 
 The DaOrcs Endpoint Agent is a file-collection service for malware analysis. It
 runs as the Windows service "DaOrcsEndpointAgent" and continuously monitors the
-folders listed in its configuration for Windows PE files, which it forwards to a
-Kafka broker operated by the organisation that deployed it.
+folders listed in its configuration for Windows programs and, in the Downloads
+folders, for other files that can carry malware. It forwards them to a Kafka
+broker operated by the organisation that deployed it.
 
 The default configuration monitors these folders recursively:
 
   %PUBLIC%\Downloads
   %PUBLIC%\Desktop
+  the Downloads folder of every user account on this computer
+      (only while "downloads.enabled" is true in agent.json)
 
 The list is configurable in agent.json. Any folder the administrator adds is
 monitored in the same way, including all of its subfolders.
@@ -39,16 +42,28 @@ monitored in the same way, including all of its subfolders.
 2. WHAT IT COLLECTS AND TRANSMITS
 -------------------------------------------------------------------------------
 
-Every 5 seconds by default, the agent scans the configured folders. A file is
-collected only if BOTH of the following are true:
+Every 5 seconds by default, the agent scans the configured folders. Files that
+changed in the last 2 seconds are skipped, so partially written files are not
+read. It collects:
 
-  * the file begins with the DOS "MZ" signature and its header points to a valid
-    "PE\0\0" signature (a Windows executable, DLL, or driver); and
-  * the file has not changed size or modification time for 2 seconds by
-    default, so partially written files are skipped.
+  * In every monitored folder: each Windows program, DLL, or driver, recognised
+    by its content ("MZ" and "PE\0\0" signatures) whatever its name is.
 
-File extensions are irrelevant. A real PE file is collected regardless of its
-name, and a non-PE file is never collected.
+  * In the Downloads folders, while "downloads.send_files" is true in agent.json
+    (the default for a new installation), also:
+      - scripts, shortcuts, and Windows Installer packages;
+      - disk images;
+      - RAR, 7Z, CAB, GZ, and TAR archives, and ZIP archives that hold a program
+        or that cannot be read;
+      - Office documents of a type that can hold macros;
+      - pictures, documents, and any other file above with something wrong: a
+        picture that is not one or that hides other data, a PDF that starts
+        something when it is opened, or a misleading file name.
+    Ordinary pictures, PDFs, and other documents stay on this computer. So do
+    files of these kinds above 100 MB.
+
+An archive or document is sent whole, with everything in it. Set
+"downloads.send_files" to false to send programs only.
 
 For each collected file the agent sends the following JSON records to the
 configured Kafka topic (default: analysis-artifacts). All records are keyed by
@@ -56,7 +71,9 @@ the file's SHA-256 hash so that the parts of one file stay ordered:
 
   sample_start
       sha256, file_name, file_size, chunk_total, host, username,
-      detected_at (UTC timestamp), agent_version
+      detected_at (UTC timestamp), agent_version,
+      assessment (risk score, the reasons for it, and the address the file was
+      downloaded from when Windows recorded one, without its query string)
 
   sample_chunk  (one or more, in order)
       sha256, chunk_num, chunk_total, chunk_data
@@ -71,10 +88,35 @@ the file's SHA-256 hash so that the parts of one file stay ordered:
 
 In other words: file names, file sizes, SHA-256 hashes, the endpoint host name,
 the Windows account name used by the service, timestamps, the agent version, and
-the complete bytes of each detected PE file are transmitted.
+the complete bytes of each collected file are transmitted.
 
-No other files are read or sent. The agent does not upload documents, images,
-browsing data, keystrokes, screen contents, or arbitrary registry contents.
+The agent also looks at the programs that start on this computer (while
+"response.watch_programs" is true in agent.json, the default). It reads each
+program's path, command line, account name, and parent program, and the hash of
+its file. It sends them to the same Kafka topic ONLY for a program that the
+analysis system found malicious, or whose command line matches a built-in list
+of techniques that malware uses. A command line can contain a password or other
+private text, and then that text is sent too. Everything else is forgotten.
+
+Once a minute it sends a short status: host name, agent version, whether it is
+watching, and whether this computer is isolated. It also reports what it did with
+each verdict and each command it received, whether it is searching for blocked
+files, and how many files it has read for that.
+
+The agent also SEARCHES this computer for files that the operator has blocked,
+while "blocklist.enabled" is true in agent.json (the default). It does this only
+when something is blocked: it then reads every file of up to 200 MB in the
+folders of all user accounts (normally C:\Users) and in the monitored folders, to
+calculate its SHA-256. It repeats this every 12 hours and after each new block.
+The contents, names, and hashes of these files are NOT sent. Only a file whose
+hash is blocked is reported, and moved to quarantine. Files that exist only in
+the cloud (such as OneDrive placeholders) are not downloaded for this.
+
+A suspicious file is also recorded in detections.log on this computer, with its
+name, path, SHA-256, score, and reasons.
+
+No other files are sent. The agent does not upload browsing data, keystrokes,
+screen contents, or arbitrary registry contents.
 
 -------------------------------------------------------------------------------
 3. WHAT IT DOES NOT DO
@@ -82,16 +124,34 @@ browsing data, keystrokes, screen contents, or arbitrary registry contents.
 
 The agent does NOT:
 
-  * delete, move, rename, quarantine, encrypt, or modify collected files;
+  * delete, encrypt, or modify the contents of collected files;
   * execute, load, or open collected files;
-  * collect files based only on their extension;
   * install or configure Kafka (optional native Kafka scripts are shipped in the
     kafka subfolder but are NOT run by the installer);
   * install telemetry, advertising, or analytics components;
   * contact any service other than the Kafka broker named in agent.json.
 
-The only network traffic the agent generates is the Kafka connection to
-kafka.bootstrap_servers on the configured topic.
+With "quarantine.enabled" (the default), a collected program IS moved to
+%ProgramData%\DaOrcs\Agent\quarantine after delivery is confirmed, renamed so it
+cannot run, and made readable only by SYSTEM and Administrators. Other collected
+files are moved only when they look suspicious. The analysis system can send a
+signed verdict that releases the file to where it came from, or that quarantines
+every copy of it in the searched folders. Such a verdict can be made by a person
+or automatically, and also for a file that was never sent from this computer. The
+agent never deletes a file.
+
+With "response.end_malicious" (the default), a running program whose file was
+found malicious is ENDED, and unsaved work in it is lost. With
+"response.commands" (the default), the operator can also, with a signed command:
+
+  * end one running program on this computer; and
+  * ISOLATE this computer: Windows Firewall then blocks every network connection
+    except the one to the Kafka broker, until the operator lifts it. An
+    administrator can lift it here: DaOrcsAgent.exe --release-isolation
+
+The only outbound connection the agent opens is the Kafka connection to
+kafka.bootstrap_servers: it sends to the configured topic and, when a verdict
+key is set, receives from the verdict and command topics.
 
 -------------------------------------------------------------------------------
 4. WHERE THE DATA GOES AND HOW IT IS PROTECTED
@@ -106,10 +166,10 @@ metadata are NOT encrypted in transit. If this computer and the broker are not
 on a trusted network, the administrator must configure Kafka TLS/SASL or a
 protected tunnel. No encryption is added by the agent itself.
 
-Because full file contents are transmitted, anything placed in a monitored
-folder that is a PE file should be treated as leaving this computer. Do not place
-confidential or regulated executables in monitored folders unless you are
-authorised to transfer them to the analysis platform.
+Because full file contents are transmitted, anything in a monitored folder that
+fits the list in section 2 should be treated as leaving this computer. Do not
+place confidential or regulated programs, archives, or scripts there unless you
+are authorised to transfer them to the analysis platform.
 
 -------------------------------------------------------------------------------
 5. LOCAL DATA WRITTEN ON THIS COMPUTER
@@ -121,8 +181,9 @@ The agent and its installer keep program files and state under
 
   * DaOrcsAgent.exe and its supporting files - the program itself;
   * agent.json - the folder, broker, and topic configuration;
-  * state.sqlite3 - a local database of SHA-256 hashes already delivered, so a
-    restart does not resend every file;
+  * state.sqlite3 - a local database: the SHA-256 hashes already delivered, the
+    verdicts received, and the path, size, date, and SHA-256 of the files read
+    while searching for blocked ones;
   * windows-service.ps1, post-install.ps1, daorcs-agent-admin.cmd,
     README-AGENT.md, and the optional kafka helper scripts.
 
@@ -143,7 +204,9 @@ details. They stay on this computer and are not transmitted by the agent.
 
 The installer registers the DaOrcsEndpointAgent service to start automatically
 (delayed start), configures Windows to restart it up to three times if it fails,
-starts it, and creates Start Menu shortcuts. Uninstalling removes the service
+starts it, and creates Start Menu and desktop shortcuts. The DaOrcs shortcut
+opens a list of all checked files; everyone who can log in to this computer can
+read it, including file names from other accounts. Uninstalling removes the service
 and the installed program files. Runtime data such as state.sqlite3 and the log
 files may remain after uninstall unless they are deleted manually.
 

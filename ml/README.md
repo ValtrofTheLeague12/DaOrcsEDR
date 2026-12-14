@@ -57,9 +57,46 @@ python predict.py --model model.txt --file sample.exe \
 the downloader refuses to continue on a truncated zip rather than training on
 half a corpus.
 
+### Generalisation knobs (overfitting, threshold transfer)
+
+Everything that decides *generalisation* rather than fit is explicit:
+
+- **Early stopping watches `auc`, not `binary_logloss`.** The
+  `early_stopping(first_metric_only=True)` callback uses the FIRST entry of
+  `metric`, and the reported headline is ROC-AUC / TPR at the FPR budget -
+  selecting trees for logloss scored a different objective than the one being
+  reported. Verified: AUC peaks at round N, training stops at N+patience while
+  logloss is still improving.
+
+- **`--threshold-conf X` (default 0.95)** chooses the operating threshold on
+  the Clopper-Pearson *upper* bound of the validation FPR instead of the point
+  estimate. An observed 0.5% over ~15k benign files has a 95% upper bound of
+  ~0.56% - which is how a validation-chosen threshold ended up measuring 0.72%
+  on test. `0` disables it; a slice too small to certify the bound at all
+  (under ~600 benign files) falls back to the point estimate with a warning
+  rather than shipping a threshold that flags nothing.
+
+- **`--time-folds N` (default 0 = the single time split)** runs rolling
+  expanding-window validation over N+1 whole weekly blocks: fold i fits on the
+  oldest i+1 blocks and validates on the next one, so every out-of-fold score
+  comes from a model that never saw that week - nor the file's duplicate, since
+  the blocks only hold deduplicated rows. The folds fix the final model's round
+  count (median best iteration, no early stopping), which keeps the newest
+  block out of training entirely; that block - 25% of the rows instead of 15% -
+  then picks the threshold. The pooled out-of-fold threshold is recorded beside
+  it as a cross-check: a large gap means the fold models and the final model do
+  not share a score scale, and the log says so.
+
+The run reports what chose the cut: `threshold_selection` in
+`<model>.metrics.json` records the method, the confidence and the exact false
+positive count behind the operating threshold, `cv` records per-fold TPR/AUC
+and the median round count, and `test.fpr_at_operating_threshold` is the honest
+check that the shipped threshold actually held the 0.5% budget on unseen weeks.
+Training the folds costs roughly `--time-folds` times a normal run.
+
 ### The corpus lives on D:, not in the repo
 
-`data/` in the repo root is a Windows junction to `D:\IAProject\data`, so every
+`data/` in the repo root is a Windows junction to `D:\data`, so every
 command above reads and writes through `data/...` with no changed arguments
 while the actual bytes - the zips, the extracted pickles, the vectors, and the
 `known_pe_hashes.jsonl` roster the analyzer looks up at run time - sit on the
@@ -68,8 +105,8 @@ larger disk. The only ML file that stays in the tree is `ml/model.txt`, which
 after a fresh clone is one command:
 
 ```powershell
-New-Item -ItemType Directory -Path "D:\IAProject\data" -Force
-New-Item -ItemType Junction -Path data -Target "D:\IAProject\data"
+New-Item -ItemType Directory -Path "D:\data" -Force
+New-Item -ItemType Junction -Path data -Target "D:\data"
 ```
 
 Scoring always needs the executable: `thrember` extracts the complete 2,568
@@ -187,6 +224,22 @@ service bands `p` alone. The margin is normalised by the room left on its own
 side of the threshold, so a `ML_THRESHOLD=0.9` run reads on the same scale as a
 `0.5` one: with the default threshold the four labels land at `p < 0.25`,
 `0.25-0.75`, `0.75-0.90` and `>= 0.90`.
+
+### What the model may judge
+
+It was trained on 64-bit (x64) Windows programs only. Any other file gets
+`verdict: not_applicable` with the reason in `verdict_note`, because being
+32-bit is itself unusual to this model and pushes the score up: on one PC's own
+installed software, 31% to 43% of 32-bit programs scored 0.80 or more, against
+none of 373 x64 programs. Judging them needs `Win32_train.zip` and a retrain.
+
+`malicious` starts at `max(0.80, threshold)`. The threshold, 0.9034, is the cut
+whose false positive rate on validation data is at most 0.5% with 95%
+confidence. Measured once on the test split it gives 0.61% false positives and
+93.3% detection (0.8751 gave 0.72% and 94.0%).
+
+Known false alarm: unsigned PyInstaller programs, our own `DaOrcsAgent.exe`
+included, can score above 0.99.
 
 It never replaces `verdict`, and it is not a confidence: it is a reading aid
 over the same uncalibrated ranking signal, which is why the margin is always
@@ -324,7 +377,7 @@ analysis into a red one.
 | Env var | Default | Effect |
 |---|---|---|
 | `ML_SKIP` | unset | `1`/`true` skips the phase and does not launch the service |
-| `ML_THRESHOLD` | `0.5` | decision threshold sent with the request; the applied value is echoed back |
+| `ML_THRESHOLD` | `0.9034` in `config/analysis.yaml` | decision threshold sent with the request; the applied value is echoed back. Must match `operating_threshold` in `model.txt.metrics.json` |
 | `ML_EXPLAIN` | `1` | request the TreeSHAP `why` block (named evidence, not column numbers) |
 | `ML_TOP_K` | `8` | how many SHAP rows (1–50, clamped) |
 

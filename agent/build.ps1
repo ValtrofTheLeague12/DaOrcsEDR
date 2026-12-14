@@ -18,8 +18,13 @@ if ($LASTEXITCODE -ne 0) {
     throw "Failed to install the endpoint-agent build dependencies."
 }
 
+# magic is excluded: python-magic-bin ships a libmagic.dll from 2017 that crashes
+# the interpreter (access violation) on current Python, which stops the build and
+# could stop the service. The agent treats it as optional; LIEF does the detection.
 & $VenvPython -m PyInstaller --noconfirm --clean --onedir `
-    --name DaOrcsAgent --collect-all confluent_kafka `
+    --name DaOrcsAgent --collect-all confluent_kafka --exclude-module magic `
+    --icon daorcs.ico --add-data "window.html;." `
+    --hidden-import cryptography.hazmat.primitives.asymmetric.ed25519 `
     --hidden-import win32timezone --hidden-import win32service `
     --hidden-import win32serviceutil --hidden-import servicemanager `
     endpoint_agent.py

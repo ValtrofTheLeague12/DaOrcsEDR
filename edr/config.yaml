@@ -1,0 +1,205 @@
+# EDR lab configuration. The host orchestrator and the guest agent read the same file.
+# To change the VM used for detonations: edit `active_vm` here (or pass --vm on the CLI).
+
+active_vm: sandbox-win10
+
+vms:
+  sandbox-win10:
+    backend: virtualbox
+    name: sandbox                     # VirtualBox VM name (must match `VBoxManage list vms`)
+    clean_snapshot: sandbox_clean_v2   # (sandbox_clean has the old, too slow sensors) restored before and after every run;
+                                       # carries sshd, Python, EdrAgent and E:\Samples
+                                       # (sandbox_server1 predates them - do not use it)
+    # The image was built by VirtualBox's unattended install: the account it
+    # created is `vboxuser` (administrators;users), password in EDR_GUEST_PASSWORD.
+    # There is no `analyst` account in this guest.
+    guest_user: vboxuser
+    guest_password_env: EDR_GUEST_PASSWORD   # set this environment variable on the host
+    # Guest-side transport. This image has no Guest Additions
+    # (GuestAdditionsRunLevel=0), so VBoxManage guestcontrol cannot work;
+    # run/copy go over the guest's sshd instead. Set transport: guestcontrol
+    # only after installing the additions.
+    transport: ssh
+    ssh_host: 192.168.56.107          # guest address on the host-only network
+    ssh_port: 22
+    headless: false
+    boot_timeout: 240
+    min_memory_mb: 2048               # when the PC is short of memory the VM gets less than its
+    host_reserve_mb: 768              # normal 5.7 GB, never below min; the reserve stays free
+    vboxmanage_path: VBoxManage       # full path if it is not on PATH
+  # NOTE: this profile is NOT registered in VirtualBox on this host (there is no VM
+  # called "Win11-Analysis"). Kept only so the profile can be revived once the VM exists.
+  win11-analysis:
+    backend: virtualbox
+    name: Win11-Analysis              # VirtualBox VM name
+    clean_snapshot: edr-clean         # snapshot restored before and after every run
+    guest_user: analyst
+    guest_password_env: EDR_GUEST_PASSWORD   # set this environment variable on the host
+    headless: false
+    boot_timeout: 240
+    vboxmanage_path: VBoxManage       # full path if it is not on PATH
+  win10-vmware:
+    backend: vmware
+    vmx_path: 'D:\VMs\Win10-Analysis\Win10-Analysis.vmx'
+    clean_snapshot: edr-clean
+    guest_user: analyst
+    guest_password_env: EDR_GUEST_PASSWORD
+    vmrun_path: vmrun
+    host_type: ws                     # ws | fusion | player
+    headless: false
+    boot_timeout: 240
+
+gateway:
+  connect_host: 192.168.56.1          # host address as seen from the guest (host-only network)
+  listen_host: 0.0.0.0
+  port: 9444
+  heartbeat_timeout: 15               # seconds of silence before an agent_silent alert
+  tls:
+    enabled: false                    # true: set cert_file/key_file on the host, ca_file in the guest
+    cert_file: ''
+    key_file: ''
+    ca_file: ''
+    server_name: ''
+  kafka:
+    enabled: false
+    bootstrap_servers: 127.0.0.1:9092
+    events_topic: edr-events
+    artifacts_topic: analysis-artifacts   # adapt the envelope in gateway._publish_artifact to your consumer
+
+run:
+  evidence_dir: ./evidence
+  duration_seconds: 120
+  agent_timeout: 120                  # max wait for the agent to connect after boot
+  sensors_timeout: 300                # max wait for the guest's "before" baseline; the sample is
+                                      # launched only after it (measured: 82 s on sandbox_clean)
+  agent_stop_timeout: 240             # max wait for the "after" comparison and the last uploads
+  guest_sample_dir: 'E:\Samples'      # own volume, off the system disk; must exist in the
+                                      # image (created before sandbox_clean was taken);
+                                      # sample file names must not contain spaces
+  launch_mode: interactive_task       # interactive_task (user session) | cmd_start
+  run_elevated: false
+  update_guest: true                  # send this PC's edr/guest code and settings to the sandbox
+                                      # before each run, with bait documents for ransomware
+  auto_click: true                    # VirtualBox only: press Next, Agree and OK while a program
+                                      # runs, so an installer does not wait for a person
+  internet: false                     # false: the sandbox's way out is unplugged, so live malware
+                                      # cannot reach anyone. --internet allows it for one run
+
+collect:
+  host_screenshots: true              # taken by the hypervisor, malware cannot tamper with them
+  network_capture: true               # VirtualBox only: packets of every adapter, recorded outside
+                                      # the guest as network_nic<N>.pcap (opens in Wireshark)
+  video: true                         # VirtualBox only: film the sandbox's screen while the program runs
+  vm_memory_dump: false               # VirtualBox only: whole-guest ELF core for Volatility
+  post_run_snapshot: false            # keep the post-run disk (and memory for VMware) as a snapshot
+
+static_analysis:
+  enabled: true
+  mode: cli                           # cli: spawn static_analyzer.exe directly - no server,
+                                      #      no port, no bind-address agreement with .env
+                                      # api: POST the sample to api_url instead
+  executable: ''                      # cli only; empty = build-ucrt\static_analyzer.exe, then PATH
+  pipeline: edr_static                # pipeline name from .\pipelines, or a path to a .yaml
+  api_url: 'http://127.0.0.1:60025'   # api only; host-side API, keep it off the guest-facing network
+  timeout_seconds: 1800
+  capa: true                          # cli only: also ask capa what the code can do
+  capa_timeout_seconds: 180           # it needs many minutes for a large file; then it is left out
+  threat_intel: true                  # cli only: ask VirusTotal, MalwareBazaar and others about the
+                                      # file. Only its SHA-256 is sent, never the file or its name
+  emulation: true                     # cli only: follow the program's first steps in the Qiling VM
+  emulation_seconds: 60               # time limit inside the emulator
+  emulation_start_vm: true            # start that VM for each file and shut it down again; false:
+                                      # emulate only while it is running
+  dropped_files: 5                    # programs left behind in the sandbox that are analysed after
+                                      # a run, about 25 seconds each; 0 switches it off
+  max_bytes: 524288000                # cli only; same limit as intake.max_sample_bytes
+
+intake:
+  inbox_dir: ./inbox
+  max_sample_bytes: 524288000          # 500 MiB; the agent sends nothing larger
+  kafka:
+    bootstrap_servers: 192.168.56.1:9092  # host-only address; must match agent/agent.example.json
+    topic: analysis-artifacts           # must match agent/agent.example.json
+    group_id: daorcs-edr-intake
+    consumer_config: {}
+
+auto:                                 # what the receiver decides without you; you can always overrule it
+  static_analysis: true               # analyse every new file as soon as it arrives
+  block_malicious: true               # true: block by itself when threat intelligence calls the file
+                                      # malicious, or its behaviour in the sandbox is clearly bad
+  sandbox: false                      # true: run every file that is still undecided in the sandbox,
+                                      # without internet and only while the VM is off, and release
+                                      # it if nothing was found
+  release_known: true                 # true: release by itself a file on the list of known programs
+                                      # when nothing else speaks against it
+  release_trusted: false              # true: a file signed by a publisher below is released by
+                                      # itself, unless the model calls it malicious
+  trusted_publishers: []              # exact names, as shown under "Publisher" on the EDR page
+
+commands:                             # kill a program on an endpoint, or cut its network
+  enabled: true                       # needs verdicts.enabled: the same key signs them
+  topic: agent-commands
+
+verdicts:                             # your decisions, sent back to the endpoint agents
+  enabled: true
+  topic: analysis-verdicts            # must match verdicts.topic in the agents' agent.json
+  private_key: ./edr/keys/verdict_signing.pem   # made by `bridge keygen`; never leaves this host
+  kafka_config: {}                    # extra client settings; the broker is intake.kafka's
+
+agent:
+  agent_id: ''                        # default: guest hostname
+  work_dir: 'C:\ProgramData\EDR\work'
+  heartbeat_seconds: 2
+  batch_size: 200
+  flush_interval: 0.5
+  max_buffered_events: 200000
+  sensors:
+    etw: true
+    screen: true
+    persistence_diff: true
+    process: true
+  screen:
+    interval_seconds: 10
+    upload: true
+  process:
+    interval_seconds: 3
+    command_line_max_chars: 2048
+  persistence:
+    watch_dirs: ['C:\Users', 'C:\ProgramData', 'C:\Windows\Temp', 'C:\Windows\Tasks']
+    exclude: ['\EDR\', '\Microsoft\Windows\WebCache', '\Windows Defender\']
+    max_upload_mb: 20
+    max_events: 2000
+  etw:
+    session_name: EDRSession
+    providers:
+      - name: Microsoft-Windows-Kernel-Process
+        guid: 22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716
+        event_ids: [1, 2, 3, 5]       # ProcessStart, ProcessStop, ThreadStart, ImageLoad
+        keywords: 0x70                # PROCESS, THREAD and IMAGE; filtered by Windows, before we pay
+        remote_only_ids: [3]          # only a thread started inside another program: code injection
+        always_ids: [1, 2]
+        rate_limit: 100
+      - name: Microsoft-Windows-Kernel-Network
+        guid: 7DD42A49-5329-4832-8DFD-43D979153A88
+        # Connections and UDP. Not 10/11/26/27, which fire for every TCP packet:
+        # the packet capture already has the byte counts.
+        event_ids: [12, 13, 15, 28, 29, 31, 42, 43, 58, 59]
+        always_ids: [12, 13, 15, 28, 29, 31]   # connect, close, accept (IPv4 and IPv6)
+        rate_limit: 100
+      - name: Microsoft-Windows-Kernel-File
+        guid: EDD08927-9CC4-4E65-B970-C2560FB5C289
+        keywords: 0x1C00              # new files, deletes and renames; not every read and write
+        rate_limit: 50                # the guest decodes only ~300 events/s in total
+      - name: Microsoft-Windows-DNS-Client
+        guid: 1C95126E-7EEA-49A9-A3FE-A378B03DDB4D
+        rate_limit: 200
+      - name: Microsoft-Windows-PowerShell
+        guid: A0C1853B-5C40-4B15-8766-3CF1C58F985A
+        rate_limit: 200
+      - name: Microsoft-Windows-WMI-Activity
+        guid: 1418EF04-B0B4-4623-BF7E-D74AB47BBDAA
+        rate_limit: 200
+      - name: Microsoft-Windows-Kernel-Registry
+        guid: 70EB4F03-C1DE-4F73-A051-33D13D5413BD
+        enabled: false                # extremely noisy; enable once the rest works
+        rate_limit: 300

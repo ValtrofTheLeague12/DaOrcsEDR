@@ -679,8 +679,7 @@ export default function ThreatIntelligence() {
           <p className="eyebrow">Evidence operations</p>
           <h1 className="page-title mt-1">Threat Intelligence Server</h1>
           <p className="mt-2 max-w-3xl text-xs leading-relaxed text-default-500">
-            Browse remote evidence bundles, collect only the cases you choose,
-            verify and extract them locally, then inspect their files and HTML reports.
+            Evidence bundles on MEGA and on this PC.
           </p>
         </div>
         <div className="threat-header-actions">
@@ -1252,9 +1251,7 @@ export default function ThreatIntelligence() {
               <div>
                 <h2>Collected artifacts</h2>
                 <p>
-                  Local bundles on disk and remote bundles on MEGA, tagged by
-                  source. Ban an artifact to hide it from the generated catalog
-                  UI without deleting the catalog row.
+                  A banned artifact is hidden from the CTI server.
                 </p>
               </div>
               <div className="threat-catalog-counts">
@@ -1287,13 +1284,7 @@ export default function ThreatIntelligence() {
                 <div>
                   <p className="eyebrow">Local → MEGA → catalog</p>
                   <h3>Publish local bundles</h3>
-                  <p>
-                    Select any bundle under <code>exports/</code>. Bundles that
-                    are not on MEGA yet are pushed to <code>{remoteRoot || '/'}</code>{' '}
-                    first; a bundle already there is not uploaded again. The
-                    catalog is then rebuilt from MEGA so the generated server can
-                    serve every selected bundle.
-                  </p>
+                  <p>Selected bundles are uploaded to MEGA if needed, then listed on the CTI server.</p>
                 </div>
                 <div className="threat-catalog-counts">
                   <Chip

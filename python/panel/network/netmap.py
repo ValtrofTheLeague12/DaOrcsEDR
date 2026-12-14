@@ -234,19 +234,22 @@ def _docker_networks() -> list[dict]:
         if isinstance(row, dict) and row.get("Name"):
             names.append(str(row["Name"]))
     out: list[dict] = []
-    for name in names:
-        insp = run_tool(["docker", "network", "inspect", name,
+    if not names:
+        return out
+    # One call for every network. The exit code is not checked: it is non-zero
+    # when any one of them has just been removed, and the rest still print.
+    insp = run_tool(["docker", "network", "inspect", *names,
                      "--format", "{{json .}}"], 10)
-        if insp is None or insp.returncode != 0:
-            continue
+    for line in ((insp.stdout or "") if insp else "").splitlines():
         try:
-            doc = json.loads((insp.stdout or "").strip())
+            doc = json.loads(line)
         except ValueError:
             continue
         if isinstance(doc, list):
             doc = doc[0] if doc else {}
         if not isinstance(doc, dict):
             continue
+        name = str(doc.get("Name") or "")
         subnet = ""
         for cfg in (doc.get("IPAM", {}) or {}).get("Config", []) or []:
             if isinstance(cfg, dict) and cfg.get("Subnet"):
@@ -454,10 +457,20 @@ def vbox_status() -> dict:
 
 def snapshot() -> dict:
     """A node/link graph of the host, its networks, and what runs on them."""
-    adapters = _host_adapters()
-    hostonly = _vbox_hostonly()
-    qiling = _qiling_vm(hostonly)
-    dockers = _docker_networks()
+    # Five independent questions to five different tools, asked together: one
+    # after the other the page waits for the sum instead of the slowest.
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        adapters_job = pool.submit(_host_adapters)
+        hostonly_job = pool.submit(_vbox_hostonly)
+        docker_job = pool.submit(_docker_networks)
+        vbox_job = pool.submit(vbox_status)
+        virt_job = pool.submit(virt.detect)
+        hostonly = hostonly_job.result()
+        qiling = _qiling_vm(hostonly)
+        adapters = adapters_job.result()
+        dockers = docker_job.result()
+        vbox = vbox_job.result()
+        hypervisors = virt_job.result()
 
     nodes: list[dict] = []
     links: list[dict] = []
@@ -529,11 +542,11 @@ def snapshot() -> dict:
             "vms": 1 if qiling else 0,
             "adapters": len(adapters),
         },
-        "vbox": vbox_status(),
+        "vbox": vbox,
         # Which hypervisor is installed, independent of the VirtualBox-specific
         # detail above. `vbox` answers "what is VirtualBox doing"; this answers
         # "is this box even a VirtualBox box", which is the question that comes
         # first when the map is empty and you are deciding whether the panel or
         # the VM is at fault.
-        "virt": virt.detect(),
+        "virt": hypervisors,
     }

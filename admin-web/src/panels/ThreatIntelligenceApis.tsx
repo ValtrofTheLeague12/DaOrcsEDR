@@ -64,10 +64,7 @@ export default function ThreatIntelligenceApis() {
           <p className="eyebrow">Static analyzer integrations</p>
           <h1 className="page-title mt-1">Threat Intelligence API Configuration</h1>
           <p className="mt-2 max-w-3xl text-xs leading-relaxed text-default-500">
-            Configure the intelligence providers used by static analysis. Keys
-            saved here are stored outside the repository; runs also use keys
-            declared in the repository <code>.env</code>. Saved values are
-            never sent back to the browser.
+            Keys are stored outside the repository and never shown again.
           </p>
         </div>
         {loading && <Chip size="sm" variant="soft">Loading status…</Chip>}

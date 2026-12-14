@@ -27,6 +27,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from ..core import config
@@ -357,8 +358,15 @@ def validation() -> dict:
     checks.append({"id": "executable", "label": "Executable present",
                    **_check_executable()})
 
+    # Started first and collected last: none of these depends on another.
+    pool = ThreadPoolExecutor(max_workers=4)
+    dlls = pool.submit(_check_runtime_dlls)
     if EXE.is_file():
-        version = _run([str(EXE), "--version"], CHECK_TIMEOUT)
+        version_job = pool.submit(_run, [str(EXE), "--version"], CHECK_TIMEOUT)
+        cli_job = pool.submit(_run, [str(EXE), "--list-pipelines"], CHECK_TIMEOUT)
+        crash_job = pool.submit(_run, [str(EXE), "--crash-demo"], SMOKE_TIMEOUT)
+
+        version = version_job.result()
         checks.append({
             "id": "identity", "label": "Identity (--version)",
             "ok": version["ok"],
@@ -367,13 +375,13 @@ def validation() -> dict:
                                               f"{version['code']}"),
         })
 
-        cli = _run([str(EXE), "--list-pipelines"], CHECK_TIMEOUT)
+        cli = cli_job.result()
         checks.append({"id": "cli", "label": "CLI surface",
                        "ok": cli["ok"],
                        "detail": "responds" if cli["ok"]
                                  else (cli["error"] or f"exited {cli['code']}")})
 
-        crash = _run([str(EXE), "--crash-demo"], SMOKE_TIMEOUT)
+        crash = crash_job.result()
         # Matched against the real wording. "Exited 0" on its own proves
         # nothing: the demo can exit cleanly having written a report nowhere.
         wrote = "report written to" in (crash["output"] or "")
@@ -386,7 +394,8 @@ def validation() -> dict:
                       else (crash["error"] or f"exited {crash['code']} without a report"),
         })
 
-    checks.append({"id": "dlls", "label": "Runtime DLLs", **_check_runtime_dlls()})
+    checks.append({"id": "dlls", "label": "Runtime DLLs", **dlls.result()})
+    pool.shutdown(wait=False)
 
     verdict = None
     states = [c["ok"] for c in checks]

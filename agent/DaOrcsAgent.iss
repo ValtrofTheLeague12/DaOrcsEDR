@@ -1,5 +1,5 @@
 #define AppName "DaOrcs Endpoint Agent"
-#define AppVersion "0.4.1"
+#define AppVersion "0.13.0"
 #define AppPublisher "DaOrcs"
 #define AgentDir "dist\DaOrcsAgent"
 
@@ -16,7 +16,15 @@ OutputDir=output
 OutputBaseFilename=DaOrcsAgent-Setup
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dynamic
+WizardImageFile=wizard-side.png
+WizardSmallImageFile=wizard-small.png
+WizardImageFileDynamicDark=wizard-side.png
+WizardSmallImageFileDynamicDark=wizard-small.png
+; The Kafka helper may already have made the folder.
+DirExistsWarning=no
+SetupIconFile=daorcs.ico
+UninstallDisplayIcon={app}\DaOrcsAgent.exe
 UninstallDisplayName={#AppName}
 ; Shown as a scrollable text area with Accept/Decline before anything is
 ; written. The same file is installed so it can be read again later.
@@ -40,11 +48,19 @@ Root: HKLM; Subkey: "Software\DaOrcs\Agent"; ValueType: string; \
     ValueName: "LogDir"; ValueData: "{userappdata}\DaOrcs\Agent\logs"; \
     Flags: uninsdeletekey
 
+[Tasks]
+Name: "desktopicon"; Description: "Put a DaOrcs shortcut on the desktop"
+
 [Icons]
+; The agent's window: every file, and what became of it. Needs no administrator.
+Name: "{group}\DaOrcs"; Filename: "{app}\DaOrcsAgent.exe"; Parameters: "--open"; \
+    Comment: "See which files were checked or blocked"; Flags: runminimized
+Name: "{commondesktop}\DaOrcs"; Filename: "{app}\DaOrcsAgent.exe"; Parameters: "--open"; \
+    Comment: "See which files were checked or blocked"; Flags: runminimized; Tasks: desktopicon
 ; The .cmd triggers the Windows UAC prompt itself, so the shortcut works even
 ; when it is started from a non-elevated Explorer session.
-Name: "{group}\DaOrcs Endpoint Agent (Administrator)"; Filename: "{app}\daorcs-agent-admin.cmd"
-Name: "{group}\DaOrcs Endpoint Agent README"; Filename: "{app}\README-AGENT.md"
+Name: "{group}\DaOrcs service status (administrator)"; Filename: "{app}\daorcs-agent-admin.cmd"
+Name: "{group}\DaOrcs README"; Filename: "{app}\README-AGENT.md"
 
 [Files]
 Source: "{#AgentDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -59,11 +75,24 @@ Source: "..\logos\daorcs.logo"; DestDir: "{app}"; DestName: "daorcs.logo"; Flags
 ; shipped so the same media can bootstrap a broker without Docker.
 Source: "kafka\*"; DestDir: "{app}\kafka"; Flags: ignoreversion recursesubdirs createallsubdirs
 
+[InstallDelete]
+; Shortcuts under their names before 0.13.0.
+Type: files; Name: "{group}\DaOrcs Endpoint Agent (Administrator).lnk"
+Type: files; Name: "{group}\DaOrcs Endpoint Agent README.lnk"
+
 [Run]
-; Runs on the Finish page, in a visible terminal, after a successful install.
+Filename: "{app}\DaOrcsAgent.exe"; Parameters: "--open"; Description: "Open DaOrcs"; \
+    Flags: postinstall nowait skipifsilent runasoriginaluser runminimized
+; For administrators, in a visible terminal, after a successful install.
 ; It prints the DaOrcs logo, the agent version, README next steps and then
 ; probes the configured Kafka broker. -NoExit keeps the window open.
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoProfile -ExecutionPolicy Bypass -File ""{app}\post-install.ps1"" -AppDir ""{app}"" -Version ""{#AppVersion}"" -LogPath ""{userappdata}\DaOrcs\Agent\logs\install.log"" -NoPause"; Flags: postinstall nowait skipifsilent
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoExit -NoProfile -ExecutionPolicy Bypass -File ""{app}\post-install.ps1"" -AppDir ""{app}"" -Version ""{#AppVersion}"" -LogPath ""{userappdata}\DaOrcs\Agent\logs\install.log"" -NoPause"; Description: "Test the connection to the server (for administrators)"; Flags: postinstall nowait skipifsilent unchecked
+
+[UninstallRun]
+; The firewall rules of an isolated PC outlive the program; without it nobody
+; could remove them from the EDR any more.
+Filename: "{app}\DaOrcsAgent.exe"; Parameters: "--release-isolation"; \
+    Flags: runhidden skipifdoesntexist; RunOnceId: "ReleaseIsolation"
 
 [Code]
 const
@@ -81,6 +110,7 @@ const
     aborts setup instead of producing an agent that cannot reach the broker. }
   SeedConfigTemplate =
     '{"watch_dirs":["%PUBLIC%\\Downloads","%PUBLIC%\\Desktop"],' +
+    '"downloads":{"enabled":true,"send_files":true},' +
     '"scan_interval_seconds":5,' +
     '"stable_seconds":2,' +
     '"chunk_bytes":262144,' +
@@ -100,7 +130,10 @@ var
   IsUpgrade: Boolean;
   WipeLogs: Boolean;
   PreviousVersion: string;
+  ConnectPage: TInputQueryWizardPage;
   ContentsPage: TWizardPage;
+  ServerAddress: string;
+  VerdictKey: string;
   ContentsMemo: TNewMemo;
   DeployApiHost: string;
   DeployApiPort: string;
@@ -135,106 +168,106 @@ begin
   end;
 end;
 
+function ValidDeployBrokers(const Value: string): Boolean; forward;
+function ValidVerdictKey(const Value: string): Boolean; forward;
+
 function InstallSummaryText: string;
 var
-  UpgradeNote: string;
-  DeployNote: string;
+  Server, What: string;
 begin
   if IsUpgrade then
-    UpgradeNote :=
-      'UPGRADE DETECTED' + #13#10 +
-      '  DaOrcs Endpoint Agent ' + PreviousVersion + ' is already installed.' + #13#10 +
-      '  This run updates the program files in place, keeps agent.json and' + #13#10 +
-      '  state.sqlite3, and restarts the Windows service afterwards. Nothing' + #13#10 +
-      '  needs to be uninstalled first.' + #13#10 +
-      '' + #13#10 +
-      ''
+  begin
+    What := 'Update from ' + PreviousVersion + ' to {#AppVersion}';
+    Server := 'Your settings (agent.json) and the list of checked files are kept.';
+  end
   else
-    UpgradeNote :=
-      'FRESH INSTALL' + #13#10 +
-      '  No earlier DaOrcs Endpoint Agent was found on this computer.' + #13#10 +
-      '' + #13#10 +
-      '';
-
-  if DeployParamsGiven then
-    DeployNote :=
-      'DEPLOY CONFIGURATION' + #13#10 +
-      '  /APIHOST=' + DeployApiHost + #13#10 +
-      '  /APIPORT=' + DeployApiPort + #13#10 +
-      '  /BROKERS=' + DeployBrokers + #13#10 +
-      '  /TOPIC=' + DeployTopic + #13#10 +
-      '  A fresh install writes these into agent.json. An upgrade keeps the' + #13#10 +
-      '  existing agent.json and ignores them.' + #13#10 +
-      '' + #13#10 +
-      ''
-  else
-    DeployNote :=
-      'DEPLOY CONFIGURATION' + #13#10 +
-      '  Not supplied. A fresh install uses the defaults' + #13#10 +
-      '  (APIHOST 0.0.0.0:8787, broker 192.168.56.1:9092, topic analysis-artifacts).' + #13#10 +
-      '  Run setup with /APIHOST=<this machine''s IP> so the panel can reach' + #13#10 +
-      '  the heartbeat.' + #13#10 +
-      '' + #13#10 +
-      '';
+  begin
+    What := 'New installation of {#AppVersion}';
+    Server := 'Sends files to: ' + ServerAddress + #13#10;
+    if VerdictKey = '' then
+      Server := Server +
+        'No EDR key was given. Decisions of the EDR are ignored until one is set.'
+    else
+      Server := Server + 'Accepts decisions signed with the EDR key you gave.';
+  end;
 
   Result :=
-    'DaOrcs Endpoint Agent {#AppVersion}' + #13#10 +
+    What + #13#10 + Server + #13#10 +
     '' + #13#10 +
-    UpgradeNote +
-    DeployNote +
-    'This installer writes the following under:' + #13#10 +
-    '  ' + ExpandConstant('{app}') + #13#10 +
+    'What is installed' + #13#10 +
+    '  Folder: ' + ExpandConstant('{app}') + #13#10 +
+    '  The agent, its settings (agent.json), the README, the terms, and' + #13#10 +
+    '  helper scripts (service, health check, optional Kafka setup).' + #13#10 +
     '' + #13#10 +
-    '  DaOrcsAgent.exe            the agent executable' + #13#10 +
-    '  _internal\                 bundled Python runtime and libraries' + #13#10 +
-    '  agent.json                 configuration; not overwritten on upgrade' + #13#10 +
-    '  windows-service.ps1        service install, status and diagnostics' + #13#10 +
-    '  post-install.ps1           health-check window shown at the end' + #13#10 +
-    '  daorcs-agent-admin.cmd     UAC launcher for the service script' + #13#10 +
-    '  README-AGENT.md            layout, commands and troubleshooting' + #13#10 +
-    '  TERMS-OF-SERVICE.txt       the agreement you accepted' + #13#10 +
-    '  daorcs.logo                logo used by the health-check window' + #13#10 +
-    '  kafka\                     optional native Kafka scripts (not run)' + #13#10 +
-    '  unins*.exe/.dat            the Inno Setup uninstaller (automatic)' + #13#10 +
+    'What changes in Windows' + #13#10 +
+    '  A service, DaOrcsEndpointAgent, starts now and with Windows.' + #13#10 +
+    '  It runs as LocalSystem and is restarted if it fails.' + #13#10 +
+    '  Shortcuts in the Start menu and, if chosen, on the desktop.' + #13#10 +
+    '  No firewall rule is added and the PC is not restarted.' + #13#10 +
     '' + #13#10 +
-    'SYSTEM CHANGES' + #13#10 +
-    '  * Registers the Windows service "DaOrcsEndpointAgent" to start' + #13#10 +
-    '    automatically (delayed start) as LocalSystem, and asks Windows to' + #13#10 +
-    '    restart it up to three times if it fails.' + #13#10 +
-    '  * Starts that service immediately.' + #13#10 +
-    '  * Creates Start Menu shortcuts for the UAC launcher and the README.' + #13#10 +
-    '  * Exposes a read-only heartbeat API on port 8787 (http://HOST:8787).' + #13#10 +
-    '    The API has no authentication: restrict the port in the firewall.' + #13#10 +
-    '  * Adds no firewall rule and installs no Kafka broker.' + #13#10 +
-    '  * Does not reboot or schedule a reboot.' + #13#10 +
+    'What can be reached over the network' + #13#10 +
+    '  Port ' + DeployApiPort + ': state of the agent, recent files, and pause or resume' + #13#10 +
+    '  of checking. It has no password, so allow only the console''s' + #13#10 +
+    '  address in the firewall.' + #13#10 +
+    '  The agent''s window (port 8788) answers this PC only.' + #13#10 +
     '' + #13#10 +
-    'LOGS AND RUNTIME STATE' + #13#10 +
-    '  All logs go to your AppData folder, not ProgramData:' + #13#10 +
-    '    ' + LogDir + #13#10 +
-    '  This includes install.log, setup.log, uninstall.log, service.log and' + #13#10 +
-    '  agent.log. The service is configured with DAORCS_LOG_DIR so LocalSystem' + #13#10 +
-    '  writes to that same folder.' + #13#10 +
-    '  Delivered-hash state: ' + ExpandConstant('{app}') + '\state.sqlite3' + #13#10 +
+    'What the agent sends' + #13#10 +
+    '  New programs in the watched folders, and risky files in Downloads:' + #13#10 +
+    '  the whole file, its name, folder, size and hash, and the names of' + #13#10 +
+    '  the PC and account. The terms list everything.' + #13#10 +
     '' + #13#10 +
-    'WHAT THE AGENT THEN DOES' + #13#10 +
-    '  It scans the watch folders in agent.json (default: %PUBLIC%\Downloads' + #13#10 +
-    '  and %PUBLIC%\Desktop), detects PE files by signature, and sends their' + #13#10 +
-    '  full contents, SHA-256 hash, name, size, host and account name to the' + #13#10 +
-    '  configured Kafka topic. TERMS-OF-SERVICE.txt lists the exact records' + #13#10 +
-    '  that are sent and the agreement you accepted.' + #13#10 +
-    '' + #13#10 +
-    'Runtime state (agent.json and state.sqlite3) stays under the program' + #13#10 +
-    'folder above. Uninstall removes agent.json with the other installed files' + #13#10 +
-    'but keeps state.sqlite3. Logs stay in AppData; the uninstaller asks whether' + #13#10 +
-    'to delete them (default: keep) and otherwise leaves them for auditing.';
+    'Logs' + #13#10 +
+    '  ' + LogDir + #13#10 +
+    '  Uninstalling asks whether to delete them.';
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  { An update keeps its settings, and a deployment brings its own. }
+  Result := (ConnectPage <> nil) and (PageID = ConnectPage.ID) and
+    (IsUpgrade or DeployParamsGiven);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID <> ConnectPage.ID then
+    exit;
+  if not ValidDeployBrokers(Trim(ConnectPage.Values[0])) then
+  begin
+    MsgBox('Type the server as address:port, for example 192.168.56.1:9092.',
+      mbError, MB_OK);
+    Result := False;
+  end
+  else if not ValidVerdictKey(Trim(ConnectPage.Values[1])) then
+  begin
+    MsgBox('This is not an EDR key. It has 44 letters, digits and signs, and ' +
+      'ends with "=". Copy it again, or leave the field empty.', mbError, MB_OK);
+    Result := False;
+  end
+  else
+  begin
+    ServerAddress := Trim(ConnectPage.Values[0]);
+    VerdictKey := Trim(ConnectPage.Values[1]);
+  end;
 end;
 
 procedure InitializeWizard;
 begin
-  ContentsPage := CreateCustomPage(
+  ServerAddress := DeployBrokers;
+  ConnectPage := CreateInputQueryPage(
     wpSelectDir,
-    'Files to be installed',
-    'Review exactly what this installer writes and changes on this computer.');
+    'Connect to the server',
+    'Where should this PC send files to be checked?',
+    'Your administrator can tell you both values.');
+  ConnectPage.Add('Server (address:port)', False);
+  ConnectPage.Add('EDR key (without it, decisions of the EDR are ignored)', False);
+  ConnectPage.Values[0] := DeployBrokers;
+  ConnectPage.Values[1] := VerdictKey;
+  ContentsPage := CreateCustomPage(
+    ConnectPage.ID,
+    'What will be installed',
+    'Everything this installation writes and changes.');
   ContentsMemo := TNewMemo.Create(ContentsPage);
   ContentsMemo.Left := 0;
   ContentsMemo.Top := 0;
@@ -446,6 +479,13 @@ begin
   Result := True;
 end;
 
+function ValidVerdictKey(const Value: string): Boolean;
+begin
+  { 32 bytes in base64. The agent checks it again before it is saved. }
+  Result := (Value = '') or ((Length(Value) = 44) and (Value[44] = '=') and
+    OnlyAllowedChars(Value, '+/=', 44));
+end;
+
 procedure LoadDeployParameters(var Problems: string);
 var
   Value: string;
@@ -494,6 +534,14 @@ begin
       Problems := Problems +
         '  /TOPIC=' + Value +
         ' uses characters outside A-Z a-z 0-9 . _ -.' + #13#10;
+  end;
+  VerdictKey := '';
+  if GetDeployValue('/VERDICTKEY', Value) then
+  begin
+    if ValidVerdictKey(Value) then
+      VerdictKey := Value
+    else
+      Problems := Problems + '  /VERDICTKEY is not a key printed by "keygen".' + #13#10;
   end;
   DeployParamsGiven := HasApiHost or HasApiPort or HasBrokers or HasTopic;
 end;
@@ -581,7 +629,7 @@ begin
     SuppressibleMsgBox(
       'DaOrcs Endpoint Agent setup was given invalid deploy parameters:' + #13#10 + #13#10 +
       Problems + #13#10 +
-      'Re-run with corrected /APIHOST, /APIPORT, /BROKERS and /TOPIC values, ' +
+      'Re-run with corrected /APIHOST, /APIPORT, /BROKERS, /TOPIC and /VERDICTKEY values, ' +
       'or without them to use the defaults.',
       mbError, MB_OK, IDOK);
     Result := False;
@@ -703,6 +751,35 @@ begin
       '; the example agent.json is installed instead');
 end;
 
+procedure ApplyConnection;
+var
+  Target: string;
+  Contents: AnsiString;
+  Changed: string;
+  ResultCode: Integer;
+begin
+  Target := ExpandConstant('{app}\agent.json');
+  { The address typed on the page; a deployment already wrote its own file. }
+  if not IsUpgrade and not DeployParamsGiven and (ServerAddress <> DeployBrokers) then
+    if LoadStringFromFile(Target, Contents) then
+    begin
+      Changed := String(Contents);
+      if (StringChangeEx(Changed, '"' + DeployBrokers + '"',
+          '"' + ServerAddress + '"', True) = 1) and
+          SaveStringToFile(Target, AnsiString(Changed), False) then
+        DaOrcsLog('agent.json: server set to ' + ServerAddress)
+      else
+        DaOrcsLog('WARNING: the server address could not be written to ' + Target);
+    end;
+  if VerdictKey <> '' then
+    if Exec(ExpandConstant('{app}\DaOrcsAgent.exe'),
+        '--config "' + Target + '" --set-verdict-key "' + VerdictKey + '"', '',
+        SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      DaOrcsLog('agent.json: EDR key saved')
+    else
+      DaOrcsLog('WARNING: the EDR key could not be saved; decisions of the EDR are ignored');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Detail: string;
@@ -722,6 +799,9 @@ begin
 
   if CurStep = ssPostInstall then
   begin
+    { A key on the command line also reaches an existing installation. }
+    if not IsUpgrade or (VerdictKey <> '') then
+      ApplyConnection;
     { An upgrade keeps the existing service registration and only points it at
       the new files before restarting; a fresh install creates it. }
     if IsUpgrade then

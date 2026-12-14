@@ -187,7 +187,15 @@ void export_selected(context& ctx) {
 
   if (planner::has(ctx, planner::phase_id::strings)) {
     add(ex::write_ioc_json(ctx.stem, ctx.ioc_results));
-    add(ex::write_strings_json(ctx.stem, ctx.strings_result));
+    // With extraction in the plan the strings producer released its copy
+    // (phase_recon.cpp) because ctx.full already holds them - so re-read from
+    // ctx.full exactly like the IAT/GOT/EAT writers below do. Reading the
+    // released copy here wrote an empty strings artifact for every pipeline
+    // that included extraction, while extraction's strings_summary carries
+    // only a count.
+    const extractor::strings_result_t& strings =
+        ctx.full.strings.strings.empty() ? ctx.strings_result : ctx.full.strings;
+    add(ex::write_strings_json(ctx.stem, strings));
   }
   if (planner::has(ctx, planner::phase_id::extraction)) {
     add(ex::write_extraction_json(ctx.stem, ctx.full));

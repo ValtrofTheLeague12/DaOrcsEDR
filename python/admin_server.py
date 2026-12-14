@@ -25,6 +25,7 @@ sys.path.insert(0, str(HERE))
 
 from panel.core import config  # noqa: E402
 from panel.app import create_app  # noqa: E402
+from panel.core import speed  # noqa: E402
 
 DIST = config.REPO / "admin-web" / "dist"
 
@@ -100,12 +101,15 @@ def main() -> int:
     args = ap.parse_args()
 
     app = create_app()
+    speed.install_compression(app)
+    speed.install_snapshots(app)
     if not args.no_ui:
         _serve_spa(app, DIST)
 
     host = config.bind_host()
     print(f"[+] panel on http://{host}:{args.port}")
     print(f"[+] repo {config.REPO}")
+    speed.warm(app)
     # threaded=True because every /api call is a network round trip to another
     # local service; a single-threaded dev server would serialise the page.
     app.run(host=host, port=args.port, debug=False, threaded=True)

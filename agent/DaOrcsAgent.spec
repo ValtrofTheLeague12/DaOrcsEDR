@@ -1,9 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+datas = [('window.html', '.')]
 binaries = []
-hiddenimports = ['win32timezone', 'win32service', 'win32serviceutil', 'servicemanager']
+hiddenimports = ['cryptography.hazmat.primitives.asymmetric.ed25519', 'win32timezone', 'win32service', 'win32serviceutil', 'servicemanager']
 tmp_ret = collect_all('confluent_kafka')
 datas += tmp_ret[0]; binaries += tmp_ret[1]; hiddenimports += tmp_ret[2]
 
@@ -17,7 +17,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=['magic'],
     noarchive=False,
     optimize=0,
 )
@@ -39,6 +39,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    icon=['daorcs.ico'],
 )
 coll = COLLECT(
     exe,

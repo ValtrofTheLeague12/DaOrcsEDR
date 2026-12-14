@@ -85,9 +85,7 @@ export default function VboxStatusPanel({ vbox }: { vbox: VboxStatus }) {
           )}
           {vbox.installed && digest.ok === false && (
             <p className="mt-2 rounded-md border border-warning/25 bg-warning/5 px-3 py-2 text-[11px] leading-relaxed text-warning">
-              The installed VBoxManage is not the build this project's checks were
-              written against. Everything below still works; the digest is how you
-              tell which build you are on.
+              This VBoxManage version was not tested with this project.
             </p>
           )}
         </Card.Content>
@@ -185,9 +183,7 @@ export default function VboxStatusPanel({ vbox }: { vbox: VboxStatus }) {
                           ports.
                         </p>
                         <p className="mt-1 text-[10.5px] leading-relaxed text-default-400">
-                          A powered-off guest and a running-but-hardened one look
-                          identical to a port scan. Start the VM and rescan to tell
-                          them apart.
+                          The VM may be off or may block scans. Start it and rescan.
                         </p>
                       </div>
                     ) : (

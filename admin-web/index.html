@@ -7,9 +7,13 @@
     <title>Da Orks Console</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <!-- media="print" until loaded: a browser never holds the page for it, so
+         without internet the console opens at once in the system fonts. -->
     <link
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      media="print"
+      onload="this.media='all'"
     />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   </head>

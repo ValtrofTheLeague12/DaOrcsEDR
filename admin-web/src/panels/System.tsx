@@ -228,9 +228,7 @@ function GpuCard({ adapter }: { adapter: GpuAdapter }) {
           </>
         ) : (
           <p className="rounded-md border border-default-200 bg-default-50/60 px-3 py-2 text-[11px] leading-relaxed text-default-500">
-            Live utilisation, VRAM, temperature and power are read from{' '}
-            <code>nvidia-smi</code>, which does not cover this adapter. The
-            inventory above is all Windows reports for it.
+            Live values are available for NVIDIA adapters only.
           </p>
         )}
       </Card.Content>

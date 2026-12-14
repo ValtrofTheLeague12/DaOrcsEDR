@@ -117,7 +117,7 @@ def _compare_analyzer_vectors(
 def score_file(
     model_path: Path,
     target: Path,
-    threshold: float,
+    threshold: float | None,
     analysis_path: Path | None = None,
     explain_top_k: int | None = None,
 ) -> dict[str, object]:
@@ -146,11 +146,17 @@ def score_file(
         vec[histogram_slice], vec[entropy_slice] = analyzer
         feature_source = "thrember + static analyzer byte statistics"
 
+    from serve import band_of, operating_threshold, scope_of
+    if threshold is None:
+        threshold = operating_threshold(model_path)
+    scope = scope_of(vec)
     booster = lgb.Booster(model_file=str(model_path))
     prob = float(booster.predict(vec[None, :])[0])
     out: dict[str, object] = {
         "file": target.name, "malicious_probability": round(prob, 6),
-        "verdict": "malicious" if prob >= threshold else "benign",
+        "verdict": band_of(prob, threshold) if scope["in_scope"] else "not_applicable",
+        "in_scope": scope["in_scope"], "machine": scope["machine"],
+        "verdict_note": scope["note"],
         "threshold": threshold, "feature_source": feature_source}
     if explain_top_k is not None:
         # Imported lazily so plain scoring does not pull in Flask.
@@ -189,8 +195,9 @@ def main(argv: list[str] | None = None) -> int:
                     help="Analyzer extraction JSON to use and validate while scoring.")
     ap.add_argument("--check", type=Path, default=None,
                     help="Analyzer extraction JSON to diff against thrember.")
-    ap.add_argument("--threshold", type=float, default=0.5,
-                    help="Malicious if probability >= this. Default: 0.5")
+    ap.add_argument("--threshold", type=float, default=None,
+                    help="Malicious if probability >= this. Default: the cut "
+                         "stored with the model.")
     ap.add_argument("--explain", action="store_true",
                     help="Add TreeSHAP attribution: what pushed this score, "
                          "with named imports/exports where possible.")
@@ -222,6 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         log.info("file     : %s", res["file"])
         log.info("p(malicious): %.6f", res["malicious_probability"])
         log.info("verdict  : %s  (threshold %s)", res["verdict"], res["threshold"])
+        if res["verdict_note"]:
+            log.info("note     : %s", res["verdict_note"])
         log.info("features : %s", res["feature_source"])
         ex = res.get("explanation")
         if ex:

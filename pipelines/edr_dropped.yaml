@@ -1,0 +1,6 @@
+# A quick look at programs a sample left behind in the sandbox. There can be
+# several per run, so only the model and the YARA rules (inside extraction).
+name: edr_dropped
+description: EDR - model score and YARA rules for a dropped file
+
+phases: [model, extraction]

@@ -1,0 +1,6 @@
+PyYAML>=6
+pywin32          # service + session launcher
+pywintrace       # ETW consumer (import name: etw)
+dxcam            # screen capture
+opencv-python    # image/video writing
+psutil>=5.9      # process inventory and resource sampling

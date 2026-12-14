@@ -595,8 +595,7 @@ export default function PipelineWizard({
             <div>
               <Card.Title className="text-sm font-semibold">3 · Save it</Card.Title>
               <p className="mt-1 text-[11px] text-default-500">
-                The file is validated against the analyzer's own rules before it replaces anything,
-                and an existing name is never overwritten.
+                An existing name is never overwritten.
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2">
