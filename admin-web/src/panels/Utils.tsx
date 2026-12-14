@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react'
 import { Alert, Card, Chip } from '@heroui/react'
-import { api } from '../api'
+import { api, every, recent } from '../api'
 import Icon from '../components/Icon'
 import Loading from '../components/Loading'
 import SubNav from '../components/SubNav'
@@ -785,10 +785,9 @@ export default function Utils() {
   }, [])
 
   useEffect(() => {
-    void load()
+    void recent(load)
     void loadResources()
-    const id = window.setInterval(() => void load(), 30000)
-    return () => window.clearInterval(id)
+    return every(load, 30000)
   }, [load, loadResources])
 
   const running = job?.state === 'running'
@@ -910,8 +909,7 @@ export default function Utils() {
           <p className="eyebrow">MAINTENANCE</p>
           <h2 className="page-title mt-1">Utils</h2>
           <p className="utils-lede">
-            Keep the analyzer's inputs fresh: detection rules, the software
-            inventory, the virtualiser build and the generator's value pools.
+            Updates for rules, databases and the software inventory.
           </p>
         </div>
         {job && (
@@ -980,7 +978,7 @@ export default function Utils() {
           <Section
             n={1}
             title="Detection content"
-            hint="YARA rules, MalAPI classification, yarGen-Go's databases, Unprotect.it - what the analyzer reads at scan time. Stale here means blind, not slow."
+            hint="What the analyzer reads during a scan."
             tone={detectionTone}
           >
             <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -996,7 +994,7 @@ export default function Utils() {
           <Section
             n={2}
             title="Software inventory"
-            hint="The CycloneDX SBOM - what this binary is made of. Stale here is an audit problem, not a detection one."
+            hint="What this binary is made of."
             tone={inventoryTone}
           >
             <SbomCard s={data.sbom} entry={entryOf('sbom')} busy={starting || running} onRun={run} />

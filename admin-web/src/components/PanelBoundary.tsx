@@ -66,9 +66,7 @@ export default class PanelBoundary extends Component<Props, State> {
           <div className="min-w-0">
             <p className="page-title">This panel failed to open</p>
             <p className="mt-1 text-[12px] text-default-500">
-              <strong className="text-foreground">{this.props.label}</strong> threw
-              while rendering. The rest of the console is still working - pick
-              another page, or reload to try this one again.
+              <strong className="text-foreground">{this.props.label}</strong> could not be shown. Reload to try again.
             </p>
           </div>
           <button type="button" className="build-btn is-secondary" onClick={this.reload}>

@@ -223,11 +223,7 @@ export default function EndpointConfig() {
             <div>
               <Card.Title className="text-sm font-semibold">Service endpoints</Card.Title>
               <p className="mt-1 max-w-2xl text-[11px] text-default-500">
-                Written to <code className="font-mono">{snap.env_file}</code>. Only
-                the Analyzer API can be moved: it reads these keys itself. MalAPI
-                and the ML scorer are launched by each analysis at fixed
-                addresses, so they are listed below with the reason instead of a
-                form that would be ignored.
+                Only the Analyzer API can be moved.
               </p>
             </div>
             <Chip size="sm" variant="soft" color="accent">.env</Chip>
@@ -313,13 +309,7 @@ export default function EndpointConfig() {
                 ))}
               </datalist>
 
-              <p className="text-[11px] leading-relaxed text-default-400">
-                Choose an address from the list or type one: an IP literal is
-                accepted only when it is on an interface of this host. The port
-                is tested with a real bind when you save, so “free now” is a
-                point-in-time fact, not a reservation. A first change copies the
-                old file to <code className="font-mono">.env.bak</code>.
-              </p>
+              <p className="text-[11px] leading-relaxed text-default-400">An address must belong to this PC.</p>
 
               {/* The restart order matters and the sentence says why: stop has
                   to look up the listener by the port still in .env. */}
@@ -448,10 +438,7 @@ export default function EndpointConfig() {
           </div>
 
           <p className="text-[11px] leading-relaxed text-default-400">
-            Comma-separate multiple brokers as <code className="font-mono">host:port</code>.
-            An IP literal must be an address of this host, because the broker
-            runs here; reachability is reported as a warning, since configuring
-            a stopped broker is a normal setup step.
+            As host:port, separated by commas.
           </p>
 
           {agentValidation.errors.length > 0 && (

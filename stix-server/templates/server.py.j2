@@ -605,6 +605,26 @@ def create_app() -> Flask:
             css_url=url_for("static", filename="css/catalog.css"),
         )
 
+    @app.get("/evidence/<name>/<file>")
+    def evidence(name: str, file: str):
+        """One file of an EDR report, for reading in the browser."""
+        artifact = _find_artifact(read_catalog(), name)
+        if artifact is None or _is_banned(artifact, current_bans()) or not artifact.get("edr"):
+            abort(404)
+        folder = _bundle_dir(str(artifact.get("bundle_name") or name)) / "view"
+        kinds = {".html": "text/html", ".png": "image/png", ".jpg": "image/jpeg", ".webm": "video/webm",
+                 ".csv": "text/csv"}
+        kind = kinds.get(Path(file).suffix.lower())
+        # Compared with the real names, so no path from the address is ever opened.
+        if kind is None or not folder.is_dir() or file not in {p.name for p in folder.iterdir() if p.is_file()}:
+            abort(404)
+        response = send_file(folder / file, mimetype=kind, conditional=True, as_attachment=kind == "text/csv")
+        # The report quotes names chosen by the analysed program: no scripts, no access to this site.
+        response.headers["Content-Security-Policy"] = (
+            "sandbox allow-downloads allow-popups allow-popups-to-escape-sandbox; default-src 'none'; style-src 'unsafe-inline'; "
+            "img-src 'self'; media-src 'self'; form-action 'none'; base-uri 'none'")
+        return response
+
     @app.get("/download/<path:name>")
     def download(name: str):
         """Download the sealed evidence archive for a visible artifact."""

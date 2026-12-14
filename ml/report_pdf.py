@@ -693,7 +693,8 @@ def vector_audit(vec, groups: dict, shap, max_named: int = 120) -> dict:
     structural.append({"label": "pefile warnings raised",
                        "value": f"{int(np.count_nonzero(warn)):,} of {warn.size}"})
 
-    is_pe = bool(gen[2])
+    from serve import scope_of
+    is_pe, scope = bool(gen[2]), scope_of(vec)
     return {
         "per_group": per_group,
         "named_rows": named_rows[:max_named],
@@ -706,8 +707,8 @@ def vector_audit(vec, groups: dict, shap, max_named: int = 120) -> dict:
         # The model was trained exclusively on Win64 PE files. On anything else
         # it still emits a number, but that number is an extrapolation, so the
         # report must not present it as a finding.
-        "applicable": is_pe,
-        "caveat": ("" if is_pe else
+        "applicable": scope["in_scope"],
+        "caveat": ("" if scope["in_scope"] else f"This file is {scope['note']}." if is_pe else
                    "This file is not a PE image. The model was trained only on "
                    "Win64 PE binaries, so the score below is an extrapolation "
                    "into a region of the input space it never saw and must not "
@@ -1355,7 +1356,7 @@ def analyze_sample(path: Path, threshold: float, top_k: int = 6,
         "bytes": len(raw),
         "sha256": hashlib.sha256(raw).hexdigest(),
         "malicious_probability": prob,
-        "verdict": ("not_applicable" if not audit["applicable"] else band_of(prob)),
+        "verdict": ("not_applicable" if not audit["applicable"] else band_of(prob, threshold)),
         "threshold": threshold,
         "model_sha256": sha256_file(ROOT / "model.txt"),
         "imports": len(groups.get("imports") or {}),

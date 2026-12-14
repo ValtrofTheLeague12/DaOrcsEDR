@@ -842,7 +842,7 @@ function RemoteList({
           <Alert status="accent">
             <Alert.Title>Checking current MEGA contents</Alert.Title>
             <Alert.Description>
-              The listing refreshes in the background; past uploads are kept in history, not counted as current remote files.
+              Refreshes in the background.
             </Alert.Description>
           </Alert>
         )}

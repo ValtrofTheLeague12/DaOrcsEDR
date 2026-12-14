@@ -231,10 +231,7 @@ export default function AvailableUsers() {
           <p className="eyebrow">Threat Intelligence · Access control</p>
           <h1 className="page-title mt-1">Available Users</h1>
           <p className="mt-2 max-w-3xl text-xs leading-relaxed text-default-500">
-            Users registered in the CTI server database and their allow/block
-            status. Toggle a user to grant or revoke access to the website, or
-            open Credentials to inspect the stored digest and test a password
-            against the login gate.
+            People who can sign in to the CTI server.
           </p>
         </div>
         <button
@@ -295,9 +292,7 @@ export default function AvailableUsers() {
               <p className="eyebrow">Access control log</p>
               <h3>Allow and block activity</h3>
               <p>
-                Every Allow, Block and credential check is logged here with the
-                user it changed, so a failed action does not disappear when the
-                alert clears.
+                Your changes and checks in this session.
               </p>
             </div>
             <div className="threat-ban-output-actions">
@@ -332,9 +327,7 @@ export default function AvailableUsers() {
               <p className="eyebrow">Provisioning</p>
               <h3>Add a user</h3>
               <p>
-                Creates a row in the CTI server database with a bcrypt digest
-                and the address it may sign in from. The password is hashed
-                server-side and never logged.
+                They can sign in only from this address.
               </p>
             </div>
           </div>

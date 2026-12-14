@@ -27,7 +27,8 @@ import type { DocCapability, DocRoute, DocService, HttpMethod, RouteParams } fro
 
 // 15s, not 5s: the route tables are static, but the service rows carry live
 // probe status, and nothing here changes faster than a service going down.
-const INTERVAL = 15000
+// The route list changes when a service starts or the code does, not by the second.
+const INTERVAL = 60_000
 
 type Tab = 'services' | 'apis'
 type ApiKey = 'panel' | 'analyzer' | 'malapi' | 'ml' | 'cyberchef'

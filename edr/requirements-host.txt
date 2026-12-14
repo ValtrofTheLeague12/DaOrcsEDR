@@ -1,0 +1,4 @@
+PyYAML>=6
+confluent-kafka  # required for endpoint-agent intake; also used by optional gateway forwarding
+cryptography>=42  # signs verdicts for the endpoint agents
+paramiko          # guest control over SSH (transport: ssh)

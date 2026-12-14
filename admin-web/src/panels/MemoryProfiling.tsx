@@ -136,9 +136,7 @@ export default function MemoryProfiling() {
           <p className="eyebrow">MAINTENANCE</p>
           <h2 className="page-title mt-1">Memory profiling</h2>
           <p className="mem-lede">
-            Capture a Windows process with Sysinternals VMMap. Completed captures
-            show memory totals and address regions, with the original snapshot
-            available to download.
+            Memory map of a Windows process, taken with VMMap.
           </p>
         </div>
         {current && (
@@ -216,7 +214,7 @@ export default function MemoryProfiling() {
                   checked={current.settings.enabled}
                   pending={saving}
                   onChange={(value) => void save({ enabled: value })}
-                  detail="This does not profile routine analysis runs. Captures start only when requested here or from Sample Factory."
+                  detail="Captures start only when you ask for one."
                   footnote={current.path}
                 />
                 <Switch

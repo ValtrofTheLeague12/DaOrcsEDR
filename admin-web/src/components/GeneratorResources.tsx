@@ -75,12 +75,7 @@ export default function GeneratorResources({
             {snapshot.limits.max_resources} sources in total.
           </p>
           <p className="mt-1.5 text-[11px] text-muted">
-            These are <b>bait literals, not detection rules</b>: the sample
-            factory copies a sampled value into a generated source, and nothing
-            is dialled. The pools feed <b>Resource IOCs</b> in{' '}
-            <b>Build → Sample generation</b>, where the <b>IOC encoding</b>{' '}
-            select decides whether each value is stored plain, ROT13-, XOR- or
-            Base64-encoded (or a per-value mix). This page only keeps the lists.
+            Values for generated samples. Nothing is contacted.
           </p>
           {error && (
             <Alert status="danger" className="mt-2">
@@ -104,9 +99,7 @@ export default function GeneratorResources({
           {!anySource && (
             <Alert status="warning">
               <Alert.Description>
-                No sources yet, so the factory's resource checkboxes stay
-                disabled. Add a URL below; it is fetched immediately
-                and every line is validated for the pool's kind.
+                No sources yet. Add a URL below.
               </Alert.Description>
             </Alert>
           )}

@@ -24,6 +24,7 @@ handle past the request.
 """
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import shutil
@@ -241,6 +242,39 @@ if ($rows.Count -gt 0) {{ ConvertTo-Json -InputObject $rows -Compress -Depth 3 }
 """
 
 
+def _listening_pids(port: int) -> set[int] | None:
+    """PIDs listening on a TCP port, from the kernel's own table.
+
+    The usual answer for a service that is off is "nobody", and starting a
+    PowerShell to learn that took most of two seconds. None means the table
+    could not be read, and the caller asks PowerShell as before.
+    """
+    try:
+        table_of = ctypes.windll.iphlpapi.GetExtendedTcpTable
+    except (AttributeError, OSError):
+        return None
+    found: set[int] = set()
+    # (address family, row size, offset of the port, offset of the PID) for
+    # MIB_TCPROW_OWNER_PID and MIB_TCP6ROW_OWNER_PID.
+    for family, row, port_at, pid_at in ((2, 24, 8, 20), (23, 56, 20, 52)):
+        size = ctypes.c_ulong(0)
+        for _ in range(5):
+            # The table can grow between asking its size and reading it.
+            buffer = ctypes.create_string_buffer(size.value or 1)
+            code = table_of(buffer, ctypes.byref(size), False, family, 3, 0)
+            if code != 122:  # ERROR_INSUFFICIENT_BUFFER
+                break
+        if code != 0:
+            return None
+        raw = buffer.raw
+        for i in range(int.from_bytes(raw[:4], "little")):
+            at = 4 + i * row
+            # The port sits in network byte order in the first two bytes.
+            if int.from_bytes(raw[at + port_at:at + port_at + 2], "big") == port:
+                found.add(int.from_bytes(raw[at + pid_at:at + pid_at + 4], "little"))
+    return found
+
+
 def _posix_command(pid: int) -> str:
     try:
         raw = Path(f"/proc/{pid}/cmdline").read_bytes()
@@ -259,6 +293,8 @@ def _listeners(port: int) -> list[dict]:
     if port <= 0:
         return []
     if os.name == "nt":
+        if _listening_pids(int(port)) == set():
+            return []
         raw = _powershell(_PS_LISTENERS.format(port=int(port)))
         if not raw:
             return []

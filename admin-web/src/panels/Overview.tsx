@@ -245,9 +245,7 @@ export default function Overview({ onNavigate }: {
         <Alert status="accent" className="mb-4">
           <Alert.Title>Nothing is up</Alert.Title>
           <Alert.Description>
-            Every endpoint refused. Check the host/port on each card against what
-            the service is actually bound to, or start them from the Containers
-            panel.
+            No service answers. Start them on the Containers page.
           </Alert.Description>
         </Alert>
       )}

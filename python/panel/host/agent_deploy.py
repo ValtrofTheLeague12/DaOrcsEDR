@@ -37,6 +37,7 @@ from pathlib import Path
 from ..artifacts import share_settings
 from ..core import config
 from . import agents as agent_fleet
+from . import edr
 from . import endpoints
 
 BUILD_SCRIPT = config.REPO / "agent" / "build.ps1"
@@ -175,6 +176,7 @@ def _stage(job: dict, name: str, folder: Path) -> Path:
     (folder / "agent.json").write_text(
         json.dumps(template, indent=2) + "\n", encoding="utf-8")
 
+    key = edr.public_key()          # without it the agent ignores the EDR's decisions
     safe_name = name.replace("'", "''")
     safe_brokers = brokers.replace("'", "''")
     safe_topic = topic.replace("'", "''")
@@ -184,9 +186,10 @@ def _stage(job: dict, name: str, folder: Path) -> Path:
         "$ErrorActionPreference = 'Stop'\n"
         "$here = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
         "& (Join-Path $here '%s') /VERYSILENT /NORESTART `\n"
-        "    /APIHOST=0.0.0.0 /APIPORT=%d /BROKERS='%s' /TOPIC='%s'\n"
+        "    /APIHOST=0.0.0.0 /APIPORT=%d /BROKERS='%s' /TOPIC='%s'%s\n"
         "exit $LASTEXITCODE\n" % (safe_name, SETUP_NAME, port,
-                                 safe_brokers, safe_topic),
+                                 safe_brokers, safe_topic,
+                                 f" /VERDICTKEY='{key}'" if key else ""),
         encoding="utf-8")
 
     stat = setup.stat()

@@ -22,6 +22,7 @@ import sys
 import shutil
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -34,7 +35,7 @@ from .build import build, build_checks, hardening
 from .clamd import clamd
 from .core import auth, config, docs
 from .core.yamlview import jsonable as _jsonable, spans as _yaml_spans
-from .host import (agents as agent_fleet, containers, endpoints, launcher,
+from .host import (agents as agent_fleet, containers, edr, endpoints, launcher,
                    agent_deploy, logs, services, stats, system, trace)
 from .network import netmap, vms, vmmetrics
 from .pipeline import pipeline_run
@@ -1764,7 +1765,12 @@ def create_app() -> Flask:
         try:
             user_with_ips = client.get_all_users()
         except Exception as exc:
-            return jsonify(error=f"Could not read users: {exc}"), 500
+            detail = f"Could not read users: {exc}"
+            if "getaddrinfo" in str(exc):
+                detail = ("Could not read users: the Supabase address does not "
+                          "exist on the network. Check this PC's internet, then "
+                          "whether the Supabase project is paused or its URL changed.")
+            return jsonify(error=detail), 500
 
         users = [u.to_dict() for u in user_with_ips]
         return jsonify({"users": users})
@@ -2940,12 +2946,14 @@ def create_app() -> Flask:
           its own zlib1.dll, it sat earlier on PATH, and the analyzer died at load
           time with STATUS_ENTRYPOINT_NOT_FOUND and no output at all.
         """
-        return jsonify({
-            "provenance": build_checks.provenance(),
-            "freshness": build_checks.freshness(),
-            "validation": build_checks.validation(),
-            "configuration": build_checks.build_configuration(),
-        })
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            parts = {
+                "provenance": pool.submit(build_checks.provenance),
+                "freshness": pool.submit(build_checks.freshness),
+                "validation": pool.submit(build_checks.validation),
+                "configuration": pool.submit(build_checks.build_configuration),
+            }
+            return jsonify({name: job.result() for name, job in parts.items()})
 
     @app.get("/api/build/tests")
     def build_tests():
@@ -4522,6 +4530,323 @@ def create_app() -> Flask:
                            error="brokers and topic are required"), 400
         result = endpoints.save_agent(body["brokers"], body["topic"])
         return jsonify(result), 400 if not result["ok"] else 200
+
+    # --- EDR -------------------------------------------------------------------
+
+    def _edr_error(exc: edr.EdrError):
+        return jsonify(ok=False, error=str(exc), code=exc.code), exc.status
+
+    def _edr_action(action, *args):
+        try:
+            return jsonify(action(*args))
+        except edr.EdrError as exc:
+            return _edr_error(exc)
+
+    def _edr_body() -> dict:
+        # Not force=True: requiring a JSON content type is what stops another
+        # web page from posting here through the operator's browser.
+        body = request.get_json(silent=True)
+        return body if isinstance(body, dict) else {}
+
+    @app.get("/api/edr")
+    def edr_state():
+        """The EDR Queue, Its Runs and the Sandbox
+        ---
+        tags: [edr]
+        responses:
+          200:
+            description: Received samples, analyses, the job in progress, and whether
+                         the receiver, Kafka, the sandbox and the memory are ready
+          500:
+            description: edr/config.yaml cannot be used
+        """
+        return _edr_action(edr.snapshot)
+
+    @app.post("/api/edr/analyse")
+    def edr_analyse():
+        """Analyse One Received Sample
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [sha256]
+              properties:
+                sha256: {type: string}
+                dynamic: {type: boolean, description: "approve running it in the sandbox"}
+                internet: {type: boolean, description: "let it reach the internet, default false"}
+                seconds: {type: integer, description: "how long to watch it, 10-3600"}
+        responses:
+          200:
+            description: Started; poll GET /api/edr
+          400:
+            description: Invalid option
+          404:
+            description: No such sample
+          409:
+            description: An analysis is already running
+        description: >
+          Runs the same command as the terminal. Without `dynamic: true` only
+          the static analysis runs and the sample is never executed.
+        """
+        return _edr_action(lambda: edr.analyse(_edr_body()))
+
+    @app.post("/api/edr/blocklist")
+    def edr_blocklist():
+        """Block Files by Hash on Every PC, or Allow One Again
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [add, remove]}
+                text: {type: string, description: "add: one SHA-256 per line, then an optional note"}
+                sha256: {type: string, description: remove only}
+        responses:
+          200:
+            description: The hashes that were added, refused (with the reason) and unreadable
+          502:
+            description: The broker did not accept them
+        """
+        return _edr_action(lambda: edr.change_blocklist(_edr_body()))
+
+    @app.post("/api/edr/upload")
+    def edr_upload():
+        """Put a File Chosen by Hand Into the Queue
+        ---
+        tags: [edr]
+        consumes: [multipart/form-data]
+        parameters:
+          - {in: formData, name: file, type: file, required: true}
+        responses:
+          200:
+            description: The file's SHA-256, to start an analysis with
+          413:
+            description: Larger than the accepted size
+        """
+        sent = request.files.get("file")
+        if sent is None:
+            return jsonify(ok=False, error="no file was sent"), 400
+        return _edr_action(lambda: edr.upload(sent.stream, sent.filename))
+
+    @app.post("/api/edr/share")
+    def edr_share():
+        """Put One Analysis on the CTI Server, or Take It Off
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [run]
+              properties:
+                run: {type: string}
+                on: {type: boolean, description: "false takes it off again"}
+        responses:
+          200:
+            description: Done; the page's address when it was added
+          404:
+            description: No such analysis
+          409:
+            description: The analysis did not finish, or the name is taken
+        description: >
+          Writes the reports into stix-server/exported_evidence and adds one
+          catalog row. The program itself is not included and nothing is
+          uploaded to MEGA.
+        """
+        return _edr_action(lambda: edr.share(_edr_body()))
+
+    @app.post("/api/edr/stop")
+    def edr_stop():
+        """Stop the Analysis in Progress
+        ---
+        tags: [edr]
+        responses:
+          200:
+            description: Asked to stop; evidence is saved and the sandbox is reset
+          409:
+            description: Nothing is running
+        """
+        return _edr_action(edr.stop)
+
+    @app.post("/api/edr/verdict")
+    def edr_verdict():
+        """Send a Signed Verdict to Every Endpoint
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [sha256, verdict]
+              properties:
+                sha256: {type: string}
+                verdict: {type: string, enum: [malicious, benign]}
+                reason: {type: string}
+        responses:
+          200:
+            description: Kafka confirmed the message
+          400:
+            description: Invalid verdict or reason
+          404:
+            description: No such sample
+          502:
+            description: The verdict was not sent, with the reason
+        description: >
+          `malicious` blocks the file on every endpoint; `benign` releases it
+          from quarantine.
+        """
+        return _edr_action(lambda: edr.decide(_edr_body()))
+
+    @app.post("/api/edr/command")
+    def edr_command():
+        """Act on One Endpoint
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: {type: string, enum: [kill, isolate, release]}
+                agent_id: {type: string, description: "isolate and release"}
+                alert_id: {type: string, description: "kill: the alert that named the process"}
+        responses:
+          200:
+            description: Kafka confirmed the message; the agent's answer follows in GET /api/edr
+          404:
+            description: No such PC or alert
+          502:
+            description: The command was not sent, with the reason
+        description: >
+          `isolate` blocks every connection of that PC except the one to Kafka,
+          until `release`.
+        """
+        return _edr_action(lambda: edr.command(_edr_body()))
+
+    @app.post("/api/edr/alerts/dismiss")
+    def edr_alert_dismiss():
+        """Dismiss an Alert
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: {type: string}
+        responses:
+          200:
+            description: Taken off the list
+          404:
+            description: No such alert
+        """
+        return _edr_action(lambda: edr.dismiss(_edr_body()))
+
+    @app.post("/api/edr/receiver")
+    def edr_receiver_start():
+        """Start or Restart the Receiver
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            schema:
+              type: object
+              properties:
+                restart: {type: boolean, description: "end the running one first"}
+        responses:
+          200:
+            description: Opened in its own window
+          409:
+            description: Already running, or the old one could not be stopped
+        """
+        return _edr_action(lambda: edr.start_receiver(_edr_body()))
+
+    @app.get("/api/edr/settings")
+    def edr_settings_read():
+        """The EDR Settings
+        ---
+        tags: [edr]
+        responses:
+          200:
+            description: The options of edr/config.yaml that can be changed here
+        """
+        return _edr_action(edr.settings)
+
+    @app.put("/api/edr/settings")
+    def edr_settings_write():
+        """Change EDR Settings
+        ---
+        tags: [edr]
+        consumes: [application/json]
+        parameters:
+          - name: body
+            in: body
+            required: true
+            schema: {type: object, description: "option key to new value"}
+        responses:
+          200:
+            description: Saved; `restart_receiver` says whether the receiver must restart
+          400:
+            description: A value was refused and nothing was written
+        """
+        return _edr_action(lambda: edr.save_settings(_edr_body()))
+
+    @app.get("/api/edr/runs/<run_id>/<name>")
+    def edr_result_file(run_id: str, name: str):
+        """One Result File of an Analysis
+        ---
+        tags: [edr]
+        parameters:
+          - {in: path, name: run_id, required: true, type: string}
+          - {in: path, name: name, required: true, type: string}
+        responses:
+          200:
+            description: A report, screenshot, capture or score file
+          404:
+            description: No such analysis or file
+        """
+        try:
+            path, kind = edr.result_file(run_id, name)
+        except edr.EdrError as exc:
+            return _edr_error(exc)
+        shown = kind in ("text/html", "image/png", "image/jpeg", "video/webm", "application/json")
+        response = send_file(path, mimetype=kind, as_attachment=not shown, conditional=True)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-store"
+        # The report quotes names chosen by the sample, so it gets no scripts
+        # and no access to this console.
+        response.headers["Content-Security-Policy"] = (
+            "sandbox allow-downloads allow-popups allow-popups-to-escape-sandbox; "
+            "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; "
+            "media-src 'self'; form-action 'none'; base-uri 'none'")
+        return response
 
     # --- endpoint agent heartbeats ------------------------------------------
 

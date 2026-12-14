@@ -526,11 +526,7 @@ export default function SampleFactoryCard({
       <Card.Header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <Card.Title>Test sample factory</Card.Title>
-          <p className="mt-1 text-[11px] text-muted">
-            An <code>int main()</code> per template or checkbox - compiled in the same
-            UCRT64 tree as the analyzer, ready to feed a pipeline. Every literal
-            is read, none is dialled.
-          </p>
+          <p className="mt-1 text-[11px] text-muted">Harmless test samples, compiled here.</p>
         </div>
         <div className="flex items-center gap-2">
           {catalog.compiler.error ? (
@@ -549,8 +545,7 @@ export default function SampleFactoryCard({
         {catalogOutdated && (
           <Alert status="warning" className="mb-3">
             <Alert.Description>
-              The running panel predates this console's sample options.
-              Restart the panel so the backend and the console match; Generate
+              Restart the panel: Generate
               stays disabled until then.
             </Alert.Description>
           </Alert>
@@ -572,8 +567,7 @@ export default function SampleFactoryCard({
             checkboxes. Every literal is read, never dialled.
           </p>
           <p className="factory-intro-hint">
-            Pick a base, tick extra features, then generate. Knobs appear for
-            the features they control; the compile record stays below.
+            Pick a base and extra features, then generate.
           </p>
         </div>
 
@@ -1079,11 +1073,7 @@ export default function SampleFactoryCard({
               Create pipeline
             </button>
           </div>
-          <p className="factory-build-hint">
-            The pipeline choice is shared with <b>Run a pipeline</b> below;
-            a generated sample lands in its sample box automatically. The
-            command, paths and compiler log appear below after the first run.
-          </p>
+          <p className="factory-build-hint">A generated sample is selected in Run a pipeline.</p>
         </div>
 
         {profileError && (

@@ -615,9 +615,7 @@ export default function Logs() {
                   <Icon name="logs" size={26} className="text-muted" />
                   <p>Pick a file on the left to read its tail.</p>
                   <p className="logs-placeholder-sub">
-                    Levels, timestamps and sources are parsed into columns; a
-                    search jumps between hits instead of hiding the context
-                    around them.
+                    Search jumps between matches.
                   </p>
                 </div>
               )}

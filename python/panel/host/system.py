@@ -305,8 +305,18 @@ _SOFTWARE_ADAPTERS = (
 )
 
 
-def _video_controllers() -> list[dict]:
-    """Adapter inventory from CIM. Names, driver, mode - not VRAM totals."""
+# The cards in this machine do not change between polls, and asking for them
+# starts a PowerShell that takes most of a second. Live numbers (load, memory,
+# temperature) come from nvidia-smi and are not part of this.
+_INVENTORY_TTL = 300.0
+_inventory_cache: dict = {"at": 0.0, "raw": ""}
+
+
+def _video_inventory() -> str:
+    """The CIM query's raw JSON, remembered for _INVENTORY_TTL."""
+    now = time.time()
+    if _inventory_cache["raw"] and now - _inventory_cache["at"] < _INVENTORY_TTL:
+        return _inventory_cache["raw"]
     script = (
         "Get-CimInstance Win32_VideoController | "
         "Select-Object Name,DriverVersion,VideoModeDescription,Status,"
@@ -319,8 +329,15 @@ def _video_controllers() -> list[dict]:
             encoding="utf-8", errors="replace", check=False,
         )
     except (OSError, subprocess.SubprocessError):
-        return []
+        return ""
     raw = (proc.stdout or "").strip()
+    _inventory_cache.update(at=now, raw=raw)
+    return raw
+
+
+def _video_controllers() -> list[dict]:
+    """Adapter inventory from CIM. Names, driver, mode - not VRAM totals."""
+    raw = _video_inventory()
     if not raw:
         return []
     try:

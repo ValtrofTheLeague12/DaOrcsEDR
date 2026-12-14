@@ -552,10 +552,12 @@ def refresh() -> dict:
     by_key: dict[str, dict] = {}
     primary: dict = {}
     primary_name = ""
+    now = time.time()
+    # Collected before taking the lock. Connecting to a powered-off VM takes
+    # seconds, and every page that only reads the cache waited behind it.
+    results = [(guest, _collect_one(guest)) for guest in roster]
     with _lock:
-        now = time.time()
-        for guest in roster:
-            result = _collect_one(guest)
+        for guest, result in results:
             primary = result
             series = _append_history(guest["name"], result, now)
             # Attached to the result rather than served separately, so a fleet

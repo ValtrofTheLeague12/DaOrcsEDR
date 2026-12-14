@@ -596,6 +596,7 @@ def agent_template(
     example = _agent_example()
     doc = json.loads(json.dumps(example["doc"])) if example["doc"] else {
         "watch_dirs": ["%PUBLIC%\\Downloads", "%PUBLIC%\\Desktop"],
+        "downloads": {"enabled": True},
         "scan_interval_seconds": 5,
         "stable_seconds": 2,
         "chunk_bytes": 262144,

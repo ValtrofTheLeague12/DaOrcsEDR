@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -20,6 +22,12 @@ from endpoint_agent import (  # noqa: E402
     is_pe_file,
     load_config,
 )
+
+
+@pytest.fixture(autouse=True)
+def no_message_boxes(monkeypatch):
+    """Scanning a program tells the user about it; the tests must not."""
+    monkeypatch.setattr("endpoint_agent.notify_user", lambda *_args: True)
 
 
 def _pe_image(payload: bytes, section_name: bytes | None = None) -> bytes:
@@ -128,6 +136,7 @@ def test_agent_scans_valid_pe_once_and_persists_sent_hash(tmp_path):
             "watch_dirs": [str(watch)],
             "stable_seconds": 0,
             "chunk_bytes": 128,
+            "quarantine": {"enabled": False},
             "kafka": {"topic": "analysis-artifacts"},
         },
         producer,
@@ -267,3 +276,15 @@ def test_config_rejects_chunk_sizes_that_exceed_safe_message_budget(tmp_path):
 
     with pytest.raises(ValueError, match="chunk_bytes"):
         load_config(config_path)
+
+
+def test_module_starts_with_the_log_folder_the_installer_sets(tmp_path):
+    """The service always has DAORCS_LOG_DIR; importing must survive it."""
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import endpoint_agent; print(endpoint_agent.DEFAULT_LOG)"],
+        cwd=REPO / "agent", capture_output=True, text=True,
+        env={**os.environ, "DAORCS_LOG_DIR": str(tmp_path)},
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(tmp_path.resolve() / "agent.log")

@@ -126,7 +126,7 @@
     "fpr_at_0.5": 0.016866666666666665,
     "operating_threshold": 0.8750881716190935
   },
-  "operating_threshold": 0.8750881716190935,
+  "operating_threshold": 0.903404,
   "test": {
     "n": 120000,
     "max_fpr": 0.005,
@@ -179,5 +179,19 @@
     "caught_at_operating_threshold": 0.7827739075364154,
     "note": "single-class split: ROC-AUC/AP undefined, only the catch rates are meaningful",
     "held_out_fraction": 0.5001
+  },
+  "threshold_selection": {
+    "method": "Clopper-Pearson upper bound on validation FPR",
+    "confidence": 0.95,
+    "max_fpr": 0.005,
+    "validation_fpr": 0.004,
+    "test_fpr": 0.0061,
+    "test_tpr": 0.93337,
+    "previous_threshold": 0.8750881716190935,
+    "note": "chosen after training, on the same validation slice, with train.pick_threshold; the test split was only measured"
+  },
+  "trained_on": {
+    "machine": "AMD64",
+    "note": "Win64 only: scores on other machine types are extrapolations and get no verdict"
   }
 }

@@ -1,9 +1,14 @@
 {
   "watch_dirs": [
     "%PUBLIC%\\Downloads",
-    "%PUBLIC%\\Desktop",
-    "%USERPROFILE%\\Downloads"
-   ],
+    "%PUBLIC%\\Desktop"
+  ],
+  "downloads": {
+    "enabled": true,
+    "send_files": true,
+    "alert_min_score": 40,
+    "partial_grace_seconds": 120
+  },
   "scan_interval_seconds": 5,
   "stable_seconds": 2,
   "chunk_bytes": 262144,
@@ -11,10 +16,39 @@
   "log_file": "%APPDATA%\\DaOrcs\\Agent\\logs\\agent.log",
   "detections_file": "%APPDATA%\\DaOrcs\\Agent\\logs\\detections.log",
   "log_level": "INFO",
+  "quarantine": {
+    "enabled": true,
+    "min_score": 0,
+    "dir": "%PROGRAMDATA%\\DaOrcs\\Agent\\quarantine"
+  },
+  "notify": {
+    "enabled": true
+  },
+  "verdicts": {
+    "enabled": true,
+    "topic": "analysis-verdicts",
+    "public_key": ""
+  },
+  "blocklist": {
+    "enabled": true,
+    "paths": ["%SYSTEMDRIVE%\\Users"],
+    "max_file_mb": 200,
+    "every_hours": 12
+  },
+  "response": {
+    "watch_programs": true,
+    "end_malicious": true,
+    "commands": true,
+    "topic": "agent-commands"
+  },
   "api": {
     "enabled": true,
     "host": "0.0.0.0",
     "port": 8787
+  },
+  "window": {
+    "enabled": true,
+    "port": 8788
   },
   "kafka": {
     "bootstrap_servers": "192.168.56.1:9092",

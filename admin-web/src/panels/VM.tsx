@@ -81,11 +81,7 @@ export default function VM() {
       <section className="fleet-section">
         <div className="fleet-section-head">
           <h2>Topology</h2>
-          <p>
-            Guests run <em>inside</em> a machine and are reached over SSH.
-            ClamAV answers on a unix socket in the guest; Qiling is a systemd{' '}
-            <code>oneshot</code> started per sample. Neither listens on a port.
-          </p>
+          <p>Reached over SSH. Neither service listens on a port.</p>
         </div>
 
         <div className="topo">

@@ -113,6 +113,16 @@ function HeartbeatFacts({ health }: { health: AgentHeartbeat }) {
       <Fact label="Samples sent" value={health.counters.samples_published} />
       <Fact label="Publish errors" value={health.counters.publish_errors} />
       <Fact label="Detections logged" value={health.counters.records_logged} />
+      <Fact
+        label="EDR verdicts"
+        value={!health.verdicts ? 'needs agent 0.9.0'
+          : health.verdicts.listening ? 'listening' : 'not listening'}
+      />
+      <Fact
+        label="Blocked / released"
+        value={health.verdicts
+          ? `${health.verdicts.blocked} / ${health.verdicts.released}` : '-'}
+      />
       <Fact label="Watch dirs" value={health.config.watch_dirs.length} />
     </dl>
   )
@@ -215,8 +225,7 @@ function DeployCard({ job }: { job: AgentDeployJob }) {
 
         {job.state === 'running' && (
           <p className="text-[11px] text-default-500">
-            This runs for minutes: PyInstaller packages the agent, then Inno
-            Setup compiles the installer, then the folder uploads.
+            This takes a few minutes.
           </p>
         )}
 
@@ -275,10 +284,7 @@ function DeployCard({ job }: { job: AgentDeployJob }) {
               <Fact label="Staged at" value={job.artifact ?? '-'} mono />
             </dl>
             <p className="text-[11px] leading-relaxed text-default-400">
-              The package pairs the Setup exe with the agent.json template and
-              an install-agent.ps1 that runs it silently for{' '}
-              <span className="font-mono">{job.agent}</span>. Run the script on
-              the endpoint as Administrator.
+              Run install-agent.ps1 from the package as Administrator on the endpoint.
             </p>
           </div>
         )}
@@ -543,9 +549,7 @@ export default function AgentFleet() {
             <div>
               <Card.Title className="text-sm font-semibold">Deploy an agent</Card.Title>
               <p className="mt-1 max-w-2xl text-[11px] text-default-500">
-                Builds the installer, stages the per-agent package and shares
-                it on MEGA. There is no token to copy: the API is read-only,
-                and the endpoint firewall decides who may reach it.
+                Builds the installer and shares it on MEGA.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -612,13 +616,7 @@ export default function AgentFleet() {
             </Button>
           </div>
 
-          <p className="text-[11px] leading-relaxed text-default-400">
-            Deploying adds a section for the agent below, with the port and the
-            configuration the package seeds. The endpoint address is optional:
-            give it and the section probes the heartbeat as soon as the agent
-            is installed; leave it blank to fix it later. The port defaults to{' '}
-            <code className="font-mono">{DEFAULT_PORT}</code>.
-          </p>
+          <p className="text-[11px] leading-relaxed text-default-400">The address is optional. Default port: {DEFAULT_PORT}.</p>
 
           {notice && (
             <Alert status={notice.tone}>

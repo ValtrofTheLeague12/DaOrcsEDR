@@ -2961,6 +2961,8 @@ export interface AgentHeartbeat {
   } | null
   last_error: { message: string; at: string } | null
   detections: { file: string }
+  /** Decisions from the EDR. Absent before agent 0.9.0. */
+  verdicts?: { listening: boolean; blocked: number; released: number; rejected: number }
   api: { enabled: boolean; host: string; port: number }
 }
 
@@ -3035,3 +3037,261 @@ export interface AgentDeployJob {
   topic: string | null
 }
 
+// --- EDR (python/panel/host/edr.py) -----------------------------------------
+
+export interface EdrScore {
+  /** null means "no judgement", never zero. */
+  score: number | null
+  label: string | null
+  reason: string | null
+  signature: { status: string; valid: boolean; signer: string | null } | null
+}
+
+export interface EdrRun {
+  id: string
+  file_name: string
+  sha256: string | null
+  started_at: string | null
+  modified_at: number
+  status: 'running' | 'complete' | 'awaiting_approval' | 'failed' | 'interrupted'
+  error: string | null
+  dynamic: boolean
+  internet: boolean | null
+  scores: { static: EdrScore; dynamic: EdrScore }
+  files: string[]
+  report: boolean
+}
+
+export interface EdrSample {
+  sha256: string
+  file_name: string | null
+  file_size: number | null
+  host: string | null
+  received_at: number | null
+  status: string
+  risk_score: number | null
+  reasons: string[]
+  verdict: {
+    verdict: 'malicious' | 'benign'
+    reason?: string
+    decided_at?: number
+    /** Missing on decisions made before this was recorded: those were all yours. */
+    by?: 'operator' | 'automatic'
+  } | null
+  /** Ids of this file's analyses, newest first. */
+  runs: string[]
+  /** Every PC this file was seen on, the first one first. */
+  machines: { host: string | null; username: string | null; first_seen: number | null }[]
+  /** What each agent did with the current verdict. Empty while there is none. */
+  confirmations: EdrConfirmation[]
+  auto: { state: 'running' | 'done' | 'failed'; at: number; error?: string | null } | null
+  findings: EdrFindings | null
+  threat_intel: EdrThreatIntel | null
+  /** These three are missing while an older console is still running. */
+  file_checks?: EdrFileChecks | null
+  emulation?: EdrEmulation | null
+  threat?: EdrThreat | null
+}
+
+/** All evidence on one scale. */
+export interface EdrThreat {
+  score: number | null
+  level: 'malicious' | 'suspicious' | 'quiet' | 'unchecked' | 'unknown'
+  label: string
+  parts: { source: string; points: number; text: string }[]
+  against: string[]
+  missing: string[]
+}
+
+/** What was found in a file that is not a Windows program. */
+export interface EdrFileChecks {
+  kind: string
+  label: string
+  score: number
+  findings: { rule: string; points: number; description: string; evidence: string | null }[]
+  details: [string, string | number][]
+  contents?: { name: string; size: number | null; type: string | null; sha256: string | null }[]
+  addresses?: string[]
+}
+
+export interface EdrEmulation {
+  status: 'complete' | 'skipped'
+  error?: string
+  end?: string
+  calls?: number
+  functions?: { name: string; count: number }[]
+  addresses?: string[]
+  memory_images?: number
+}
+
+export interface EdrBlocked {
+  sha256: string
+  file_name: string | null
+  note: string | null
+  added_at: number | null
+  by: string | null
+  confirmations: EdrConfirmation[]
+}
+
+export interface EdrBlocklistResult {
+  added: string[]
+  already: string[]
+  /** Hash to the reason it must not be blocked. */
+  refused: Record<string, string>
+  unreadable: string[]
+}
+
+export type EdrOpinion = 'malicious' | 'suspicious' | 'benign' | 'unknown'
+export interface EdrThreatIntel {
+  status: 'complete' | 'failed'
+  error: string | null
+  verdict?: EdrOpinion
+  families?: string[]
+  answers?: { service: string; verdict: EdrOpinion; summary: string; link: string | null }[]
+  /** Services that answered and do not know the file. */
+  no_record?: string[]
+  no_answer?: string[]
+}
+
+export interface EdrConfirmation {
+  agent_id: string
+  host: string | null
+  outcome: 'waiting' | 'quarantined' | 'restored' | 'not_present' | 'failed'
+  detail: string | null
+  online: boolean
+}
+
+export interface EdrFindings {
+  yara: { checked: boolean; matches: { name: string; tags: string }[]; other: number; rules: number }
+  capa: {
+    checked: boolean
+    capabilities: { name: string; area: string }[]
+    attack: string[]
+    packed?: boolean
+    error: string | null
+  }
+  apis: { kind: string; functions: string[]; count: number }[]
+  network: { urls: string[]; domains: string[]; ips: string[] }
+}
+
+export interface EdrAgent {
+  id: string
+  host: string | null
+  version: string | null
+  last_seen: number | null
+  online: boolean
+  isolated: boolean | null
+  watching: boolean | null
+  /** The background search for blocked files. */
+  search?: { running: boolean; files: number | null; finished_at: number | null } | null
+}
+
+export interface EdrAlert {
+  id: string
+  agent_id: string
+  host: string | null
+  at: number
+  rule: string | null
+  description: string | null
+  severity: 'high' | 'medium'
+  /** What the agent did by itself. */
+  action: 'none' | 'ended' | 'failed' | null
+  process: {
+    pid: number | null
+    name: string | null
+    path: string | null
+    command: string | null
+    user: string | null
+    parent: string | null
+    sha256: string | null
+  }
+}
+
+export interface EdrCommand {
+  id: string
+  agent_id: string
+  host: string | null
+  action: 'kill' | 'isolate' | 'release'
+  pid: number | null
+  issued_at: number
+  state: 'sent' | 'done' | 'failed' | 'expired'
+  detail: string | null
+}
+
+export interface EdrJob {
+  sha256: string
+  file_name: string | null
+  dynamic: boolean
+  internet: boolean
+  seconds: number | null
+  started_at: number
+  stopping: boolean
+  state: 'running' | 'done' | 'stopped' | 'error'
+  exit_code: number | null
+  lines: string[]
+  step: string
+  elapsed: number
+}
+
+export interface EdrOption {
+  key: string
+  label: string
+  detail: string
+  type: 'switch' | 'number' | 'text' | 'list'
+  value: boolean | number | string | string[]
+  default: boolean | number | string | string[]
+  unit?: string
+  min?: number
+  max?: number
+  /** Shown while the switch is on. */
+  warning?: string | null
+}
+
+export interface EdrSettingsSnapshot {
+  groups: { id: string; label: string; detail: string; options: EdrOption[] }[]
+  file: string
+  sandbox: { name: string | null; snapshot: string | null; address: string | null; user: string | null }
+  /** Only after a save: the receiver reads its settings when it starts. */
+  restart_receiver?: boolean
+}
+
+export interface EdrSnapshot {
+  agents: EdrAgent[]
+  /** Newest first, like the commands. */
+  alerts: EdrAlert[]
+  commands: EdrCommand[]
+  commands_enabled: boolean
+  auto: {
+    static_analysis: boolean | null
+    release_trusted: boolean | null
+    trusted_publishers: string[] | null
+    block_malicious: boolean | null
+    release_known: boolean | null
+    sandbox?: boolean | null
+  }
+  blocklist?: { total: number; entries: EdrBlocked[] }
+  threat_intel_enabled: boolean
+  /** The analyses that are on the CTI server, by id, with their page.
+   *  Missing while a console from before this existed is still running. */
+  cti_server?: { url: string | null; runs: Record<string, string | null> }
+  queue: EdrSample[]
+  runs: EdrRun[]
+  job: EdrJob | null
+  busy: boolean
+  sandbox: {
+    profile: string | null
+    name: string | null
+    error: string | null
+    /** Why VirtualBox cannot open the VM, or null. */
+    missing: string | null
+    running: boolean | null
+    password_set?: boolean
+  }
+  other_vms: string[]
+  memory: { free_mb: number | null; needed_mb: number | null }
+  receiver: { running: boolean | null }
+  kafka: { address: string; reachable: boolean }
+  defaults: { seconds: number; internet: boolean }
+  max_sample_bytes: number
+  verdicts_enabled: boolean
+}

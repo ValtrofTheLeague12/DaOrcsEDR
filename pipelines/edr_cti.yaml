@@ -1,0 +1,6 @@
+name: edr_cti
+description: "EDR - ask the threat-intelligence services about the file's hash, and nothing else"
+
+# Alone on purpose. After `strings` this phase would also send every address and
+# domain found in the file; alone it has only the hash. The file is never sent.
+phases: [cti]

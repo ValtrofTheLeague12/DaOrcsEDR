@@ -142,8 +142,7 @@ export default function MemoryOutput({ job }: { job: MemoryProfilingJob }) {
       )}
 
       <p className="text-[10px] text-default-500">
-        VMMap writes the full memory map to the CSV and the native .mmp
-        snapshot. The text above is what it printed while capturing.
+        The full map is in the CSV and the .mmp snapshot.
       </p>
     </div>
   )

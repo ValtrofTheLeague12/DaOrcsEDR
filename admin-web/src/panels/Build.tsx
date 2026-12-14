@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, memo } from 'react'
 import type { ReactNode } from 'react'
 import { Alert, Card, Chip } from '@heroui/react'
-import { api } from '../api'
+import { api, every, recent } from '../api'
 import Icon from '../components/Icon'
 import CommandLine from '../components/CommandLine'
 import Loading from '../components/Loading'
@@ -160,6 +160,9 @@ function JobTail({ job, kind, onOpen }: {
 }
 
 const POLL_MS = 3000
+// Ten minutes: every answer runs the analyzer, crash demo included, and only a
+// build changes the result - which asks again by itself when it ends.
+const INSPECT_MS = 600_000
 
 /** How often the log is refetched while a build is running. */
 const LOG_POLL_MS = 2000
@@ -764,12 +767,7 @@ function PipelineRunCard({ analyzerReady, pipelines, pipeline, onPipelineChange,
         <div>
           <Card.Title>Run a pipeline</Card.Title>
           <p className="mt-1 text-[11px] text-muted">
-            Starts the analyzer exactly as the terminal would and streams its
-            output here. The command line below follows your choices, then
-            becomes the server's exact argv once a run starts. Pick a sample
-            from the repo's roots or upload one into <code>samples/</code>.
-            One run at a time; evidence upload is forced off - the Artifacts
-            page owns that.
+            One run at a time. Evidence is not uploaded.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -1049,9 +1047,7 @@ function PipelineRunCard({ analyzerReady, pipelines, pipeline, onPipelineChange,
 
         {!job ? (
           <p className="build-empty">
-            Nothing run from the panel yet. Choose a pipeline, pick a sample
-            (or upload one), and press Run - the output appears here as the
-            analyzer prints it.
+            Nothing run yet.
           </p>
         ) : cursor ? (
           <div
@@ -1143,9 +1139,8 @@ export default function Build({ onNavigate }: {
   }, [])
 
   useEffect(() => {
-    void loadOverview()
-    const id = window.setInterval(() => void loadOverview(), POLL_MS * 4)
-    return () => window.clearInterval(id)
+    void recent(loadOverview)
+    return every(loadOverview, POLL_MS * 4)
   }, [loadOverview])
 
   // --- identity, freshness, validation -------------------------------------
@@ -1165,9 +1160,8 @@ export default function Build({ onNavigate }: {
   }, [])
 
   useEffect(() => {
-    void loadInspect()
-    const id = window.setInterval(() => void loadInspect(), POLL_MS * 30)
-    return () => window.clearInterval(id)
+    void recent(loadInspect)
+    return every(loadInspect, INSPECT_MS)
   }, [loadInspect])
 
   // --- the test catalogue ---------------------------------------------------
@@ -1539,7 +1533,7 @@ export default function Build({ onNavigate }: {
       <Section
         n={1}
         title="Identity & configuration"
-        hint="What this binary IS, and what it was built WITH - the two facts every other card's word depends on. A stale binary fails them all while still looking perfectly healthy."
+        hint="Version and options of this binary."
       >
         <Sub
           n="1.1"
@@ -1578,7 +1572,7 @@ export default function Build({ onNavigate }: {
       <Section
         n={2}
         title="Build environment"
-        hint="What the analyzer uses at analysis time, and what the build depends on. A missing stack entry does not stop a compile - the phase it belongs to silently produces nothing."
+        hint="Used during an analysis. Phases without their tools are skipped."
       >
         <Sub
           n="2.1"
@@ -1620,7 +1614,7 @@ export default function Build({ onNavigate }: {
           n="2.2"
           title="Build toolchain"
           tone={blocked ? 'danger' : toolchain?.available ? 'success' : 'accent'}
-          hint="Read from CMakeLists.txt - the WIN32 branch. Missing required entries disable the build button above."
+          hint="Needed to build."
         >
           <Card className="build-card">
             <Card.Header className="flex flex-wrap items-center justify-between gap-2">
@@ -1668,7 +1662,7 @@ export default function Build({ onNavigate }: {
           n="2.3"
           title="Analysis stack"
           tone={!stack?.available ? 'accent' : stack.missing_required > 0 ? 'warning' : 'success'}
-          hint="MalAPI, capa, the rule packs, the ML scorer. A missing one does not stop a build - the phase it belongs to silently produces nothing."
+          hint="Phases without their service are skipped."
         >
           <Card className="build-card">
             <Card.Header className="flex flex-wrap items-center justify-between gap-2">
@@ -1733,7 +1727,7 @@ export default function Build({ onNavigate }: {
             ? (job.state === 'running' ? 'warning'
               : job.state === 'done' ? 'success' : 'danger')
             : 'accent'}
-          hint="The compiler's own lines, in this section rather than on another tab. The full log stays under Build output."
+          hint="Compiler output."
         >
           <Card className="build-card">
             <Card.Header className="flex flex-wrap items-center justify-between gap-2">
@@ -1812,8 +1806,7 @@ export default function Build({ onNavigate }: {
           )}
           {!job ? (
             <p className="build-empty">
-              No build or test run has happened this panel session. Start one
-              above - or pick a test below - and its output streams here.
+              No build or test yet.
             </p>
           ) : lines.length === 0 ? (
             <p className="build-empty">
@@ -1849,7 +1842,7 @@ export default function Build({ onNavigate }: {
       <Section
         n={4}
         title="Test sample factory"
-        hint="A C or C++ int main(), picked from a template or assembled with checkboxes - noise plants a faulty IP and a known domain for the analyzer to find - then compiled here with the same UCRT64 tree."
+        hint="Generates and compiles a harmless test sample."
         meta={catalogue?.sample ? (
           <span className="build-log-meta">fixture: {catalogue.sample}</span>
         ) : undefined}

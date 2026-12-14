@@ -144,8 +144,7 @@ export default function VirtRoster({ virt }: { virt?: VirtStatus }) {
           <div className="mb-1 flex items-start gap-2 rounded-md border border-warning/25 bg-warning/5 px-3 py-2">
             <Icon name="logs" size={13} className="mt-0.5 shrink-0 text-warning" />
             <p className="text-[11px] leading-relaxed text-warning">
-              No hypervisor found. The analysis VM has nothing to run on - install
-              one of the tools below, or point the panel at a host that has it.
+              No hypervisor found. Install one of the tools below.
             </p>
           </div>
         )}

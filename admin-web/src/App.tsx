@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { api, auth, usePoll } from './api'
 import Icon, { type IconName } from './components/Icon'
 import PanelBoundary from './components/PanelBoundary'
@@ -27,32 +27,61 @@ import { VM_TARGETS } from './lib/vms'
 // Login is the one panel left eager. It can be the very first thing painted -
 // when the server requires a token - and spending a network round trip to
 // reveal a password box would be a regression dressed up as an optimisation.
-const Overview = lazy(() => import('./panels/Overview'))
-const Documentation = lazy(() => import('./panels/Documentation'))
-const Stats = lazy(() => import('./panels/Stats'))
-const System = lazy(() => import('./panels/System'))
-const Network = lazy(() => import('./panels/Network'))
-const EndpointAgents = lazy(() => import('./panels/EndpointAgents'))
-const Logs = lazy(() => import('./panels/Logs'))
-const Artifacts = lazy(() => import('./panels/Artifacts'))
-const ThreatIntelligence = lazy(() => import('./panels/ThreatIntelligence'))
-const ThreatIntelligenceBans = lazy(() => import('./panels/ThreatIntelligenceBans'))
-const ThreatIntelligenceApis = lazy(() => import('./panels/ThreatIntelligenceApis'))
-const Containers = lazy(() => import('./panels/Containers'))
-const Build = lazy(() => import('./panels/Build'))
-const Utils = lazy(() => import('./panels/Utils'))
-const Clamd = lazy(() => import('./panels/Clamd'))
-const VM = lazy(() => import('./panels/VM'))
-const QilingVM = lazy(() => import('./panels/QilingVM'))
-const PipelinesConfig = lazy(() => import('./panels/PipelinesConfig'))
-const AnalysisConfig = lazy(() => import('./panels/AnalysisConfig'))
-const DynamicAnalysisConfig = lazy(() => import('./panels/DynamicAnalysisConfig'))
-const MemoryProfiling = lazy(() => import('./panels/MemoryProfiling'))
+//
+// The rest are then fetched while the browser is idle. A page whose code is
+// already here is drawn directly: going through `lazy` would still show the
+// fallback, which React keeps up for 300 ms even when the code is ready.
+const pending: Array<() => Promise<unknown>> = []
+
+function page<P extends object>(load: () => Promise<{ default: ComponentType<P> }>) {
+  let ready: ComponentType<P> | null = null
+  const fetchOnce = () => load().then((m) => {
+    ready = m.default
+    return m
+  })
+  pending.push(fetchOnce)
+  const Later = lazy(fetchOnce) as unknown as ComponentType<P>
+  return function Page(props: P) {
+    // Chosen once per visit, so a page never swaps components under itself.
+    const [View] = useState<ComponentType<P>>(() => ready ?? Later)
+    return <View {...props} />
+  }
+}
+
+async function fetchPages(): Promise<void> {
+  // One at a time, so the open page's own requests are never behind these.
+  for (const fetchOnce of pending.splice(0)) {
+    await fetchOnce().catch(() => undefined)
+  }
+}
+
+const Overview = page(() => import('./panels/Overview'))
+const Documentation = page(() => import('./panels/Documentation'))
+const Stats = page(() => import('./panels/Stats'))
+const System = page(() => import('./panels/System'))
+const Network = page(() => import('./panels/Network'))
+const EndpointAgents = page(() => import('./panels/EndpointAgents'))
+const Edr = page(() => import('./panels/Edr'))
+const Logs = page(() => import('./panels/Logs'))
+const Artifacts = page(() => import('./panels/Artifacts'))
+const ThreatIntelligence = page(() => import('./panels/ThreatIntelligence'))
+const ThreatIntelligenceBans = page(() => import('./panels/ThreatIntelligenceBans'))
+const ThreatIntelligenceApis = page(() => import('./panels/ThreatIntelligenceApis'))
+const Containers = page(() => import('./panels/Containers'))
+const Build = page(() => import('./panels/Build'))
+const Utils = page(() => import('./panels/Utils'))
+const Clamd = page(() => import('./panels/Clamd'))
+const VM = page(() => import('./panels/VM'))
+const QilingVM = page(() => import('./panels/QilingVM'))
+const PipelinesConfig = page(() => import('./panels/PipelinesConfig'))
+const AnalysisConfig = page(() => import('./panels/AnalysisConfig'))
+const DynamicAnalysisConfig = page(() => import('./panels/DynamicAnalysisConfig'))
+const MemoryProfiling = page(() => import('./panels/MemoryProfiling'))
 
 // Exported so panels can accept an `onNavigate` prop without importing the
 // whole App module graph - the type is all they need.
 export type PanelId =
-  | 'overview' | 'docs' | 'stats' | 'system' | 'network' | 'endpoint-agents'
+  | 'overview' | 'docs' | 'stats' | 'system' | 'network' | 'endpoint-agents' | 'edr'
   | 'logs' | 'artifacts'
   | 'pipelines' | 'analysis' | 'build' | 'utils' | 'memory-profiling'
   | 'containers'
@@ -66,7 +95,7 @@ interface NavEntry {
 }
 
 const BUILT: PanelId[] = [
-  'stats', 'overview', 'docs', 'system', 'network', 'endpoint-agents',
+  'stats', 'overview', 'docs', 'system', 'network', 'endpoint-agents', 'edr',
   'artifacts', 'pipelines',
   'analysis', 'dynamic-analysis', 'build', 'utils', 'containers', 'logs', 'vm',
   'qiling-vm', 'qiling', 'clamd', 'memory-profiling', 'threat-intel',
@@ -109,6 +138,7 @@ const NAV: { group: string; items: NavEntry[] }[] = [
     group: 'Endpoints',
     items: [
       { id: 'endpoint-agents', label: 'Endpoint agents', icon: 'machine' },
+      { id: 'edr', label: 'EDR', icon: 'clamd' },
     ],
   },
   {
@@ -208,13 +238,34 @@ export default function App() {
   const [state, setState] = useState<Awaited<ReturnType<typeof auth.state>> | null>(null)
   // Hold the boot screen for a beat even when the server answers instantly, so
   // the opening reads as a deliberate moment rather than a flash.
-  const [booted, setBooted] = useState(false)
+  // Once per browser session: on a reload the same beat is only a wait.
+  const [booted, setBooted] = useState(() => {
+    try {
+      return sessionStorage.getItem('ia:booted') === '1'
+    } catch {
+      return false
+    }
+  })
   useEffect(() => {
-    const t = setTimeout(() => setBooted(true), 1800)
+    if (booted) return
+    const t = setTimeout(() => {
+      setBooted(true)
+      try {
+        sessionStorage.setItem('ia:booted', '1')
+      } catch {
+        // Private mode: the opening simply plays again next time.
+      }
+    }, 1800)
     return () => clearTimeout(t)
-  }, [])
+  }, [booted])
 
   const cfg = usePoll(api.config, 60000)
+
+  useEffect(() => {
+    if (gate !== 'in' || !booted) return
+    const id = window.setTimeout(() => void fetchPages(), 1500)
+    return () => window.clearTimeout(id)
+  }, [gate, booted])
 
   const check = () =>
     auth
@@ -342,6 +393,7 @@ export default function App() {
             {panel === 'system' && <System />}
             {panel === 'network' && <Network />}
             {panel === 'endpoint-agents' && <EndpointAgents />}
+            {panel === 'edr' && <Edr />}
             {panel === 'logs' && <Logs />}
             {panel === 'artifacts' && <Artifacts />}
             {panel === 'threat-intel' && <ThreatIntelligence />}

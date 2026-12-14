@@ -470,7 +470,8 @@ def _panel_routes(app=None) -> tuple[list[dict], list[str]]:
     return out, sorted(set(shell))
 
 
-def _analyzer_capabilities(overview: dict | None) -> tuple[list[dict], bool]:
+def _analyzer_capabilities(overview: dict | None,
+                           live: bool = True) -> tuple[list[dict], bool]:
     """The analyzer's own capability list, fetched live when it is up.
 
     Returns (capabilities, from_live_service). The analyzer is the authority on
@@ -481,6 +482,8 @@ def _analyzer_capabilities(overview: dict | None) -> tuple[list[dict], bool]:
         import json
         import urllib.request
 
+        if not live:
+            raise ConnectionError("the analyzer did not answer its probe")
         req = urllib.request.Request(base + "/capabilities", method="GET")
         with urllib.request.urlopen(req, timeout=config.PANEL_TIMEOUT) as resp:
             data = json.loads(resp.read(65536).decode("utf-8", "replace"))
@@ -701,7 +704,8 @@ def _openapi_params(r: dict) -> list[dict]:
     return out
 
 
-def _service_routes(key: str, base: str, fallback: list[dict]) -> tuple[list[dict], str]:
+def _service_routes(key: str, base: str, fallback: list[dict],
+                    live: bool = True) -> tuple[list[dict], str]:
     """A service's routes from its own OpenAPI document when it is running,
     otherwise from this panel's parse of its source.
 
@@ -709,7 +713,7 @@ def _service_routes(key: str, base: str, fallback: list[dict]) -> tuple[list[dic
     authority on its own surface, so there is no reason to prefer our reading of
     its source over what it publishes about itself.
     """
-    paths, err = _live_spec(base)
+    paths = _live_spec(base)[0] if live else None
     if paths is not None:
         routes = _routes_from_spec(paths, key)
         if routes:
@@ -724,8 +728,15 @@ def catalog(app=None) -> dict:
     except Exception:  # noqa: BLE001 - docs must render even if probing fails
         overview = None
 
-    caps, caps_live = _analyzer_capabilities(overview)
     probes = {p["key"]: p for p in (overview or {}).get("services", [])}
+
+    def answering(key: str) -> bool:
+        # The probe pass above just tried these services. Asking a service that
+        # did not answer for its spec only waits for the same timeout again.
+        # With no probe result at all, ask.
+        return key not in probes or bool(probes[key].get("up"))
+
+    caps, caps_live = _analyzer_capabilities(overview, live=answering("analyzer"))
     panel_routes, spa_shell = _panel_routes(app)
 
     # Analyzer: parsed from server.py, plus the loop-registered POST aliases that
@@ -757,9 +768,10 @@ def catalog(app=None) -> dict:
     # Ask the running service to document itself; fall back to our parse.
     # Both are in the payload so the UI can say which one it is showing.
     analyzer_final, analyzer_src = _service_routes(
-        "analyzer", f"http://{config.analyzer_base()}", analyzer_routes)
+        "analyzer", f"http://{config.analyzer_base()}", analyzer_routes,
+        live=answering("analyzer"))
     ml_final, ml_src = _service_routes(
-        "ml", f"http://{config.ml_base()}", ml_routes)
+        "ml", f"http://{config.ml_base()}", ml_routes, live=answering("ml"))
 
     def up(key: str) -> bool:
         return bool(probes.get(key, {}).get("up"))

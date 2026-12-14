@@ -175,9 +175,7 @@ export function ConfigurationCard({ config }: { config: BuildConfiguration }) {
       </Card.Header>
       <Card.Content className="flex flex-col gap-2">
         <p className="text-[11px] text-default-500">
-          These are the CMake options this binary was compiled with — not merely
-          what is installed. A library that is present but whose option is{' '}
-          <code className="font-mono">OFF</code> is code that is not in the executable.
+          Options this binary was compiled with.
         </p>
         <div className="grid grid-cols-1 gap-x-6 gap-y-1 sm:grid-cols-2">
           {entries.map(([k, v]) => (
@@ -323,9 +321,7 @@ export function TestPicker({
         <div>
           <Card.Title>Tests</Card.Title>
           <p className="mt-1 text-[11px] text-default-500">
-            Pick what to run. Every entry declares what it touches, and analyzer-backed
-            runs execute with <code className="font-mono">IA_ARTIFACT_UPLOAD=0</code> —
-            nothing is uploaded to MEGA from here.
+            Nothing is uploaded from here.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

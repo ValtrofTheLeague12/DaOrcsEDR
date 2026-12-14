@@ -1745,9 +1745,7 @@ export default function QilingVM({
             <Icon name="artifacts" size={20} className="text-default-400" />
             <p className="text-xs font-medium">No run bundles yet</p>
             <p className="max-w-md text-[11px] leading-relaxed text-default-400">
-              The harness writes one zip per sample into{' '}
-              <code className="font-mono">qiling_dlls/results</code>. Submit a
-              sample above, or use Refresh once a guest run has finished.
+              No runs yet. Submit a sample above.
             </p>
           </Card.Content>
         </Card>

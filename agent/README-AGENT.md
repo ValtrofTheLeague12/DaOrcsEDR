@@ -1,9 +1,9 @@
 # DaOrcs Endpoint Agent
 
-Version 0.2.0
+Version 0.13.0
 
-The endpoint agent watches one or more folders, detects Windows PE files by
-signature (not by extension), hashes them, splits them into bounded chunks and
+The endpoint agent watches one or more folders, finds Windows programs by their
+content, and scripts, shortcuts, archives and disguised files in Downloads, hashes them, splits them into bounded chunks and
 publishes them to a Kafka topic. It runs as the `DaOrcsEndpointAgent` Windows
 service and remembers what it already sent, so a restart does not resend every
 sample.
@@ -11,8 +11,9 @@ sample.
 ## Installation
 
 Setup shows the full terms and data-handling notice (`TERMS-OF-SERVICE.txt`) in
-a scrollable text area and only continues after it is accepted. The next page
-lists exactly which files are written and which Windows changes are made.
+a scrollable text area and only continues after it is accepted. A new installation
+then asks for the server address and the EDR key. The next page lists what is
+installed and what changes in Windows. At the end, setup can open the agent's window.
 
 ### Deploying to a specific machine
 
@@ -36,6 +37,7 @@ files are copied:
 | --- | --- | --- |
 | `/APIHOST=` | The address the agent's heartbeat API binds on **this** machine; the panel probes `http://<APIHOST>:<APIPORT>/api/v1/health`. | `0.0.0.0` |
 | `/APIPORT=` | TCP port the heartbeat API binds on this machine. Must be 1-65535. | `8787` |
+| `/VERDICTKEY=` | The EDR's public key, as printed by `keygen`. Also works on an update. | none: decisions are ignored |
 | `/BROKERS=` | Comma-separated `host:port` Kafka bootstrap entries (the panel host's broker). | `192.168.56.1:9092` |
 | `/TOPIC=` | Kafka topic the agent publishes to. | `analysis-artifacts` |
 
@@ -125,6 +127,7 @@ still `%ProgramData%\DaOrcs\Agent`; only logs moved to AppData.
 ```json
 {
   "watch_dirs": ["%PUBLIC%\\Downloads", "%PUBLIC%\\Desktop"],
+  "downloads": {"enabled": true},
   "scan_interval_seconds": 5,
   "stable_seconds": 2,
   "chunk_bytes": 262144,
@@ -148,6 +151,137 @@ still `%ProgramData%\DaOrcs\Agent`; only logs moved to AppData.
 `kafka.bootstrap_servers` must be an address the endpoint can reach. If the
 broker runs on the analysis host, use that host's LAN/IP address, not
 `127.0.0.1` (unless the broker runs on the same endpoint).
+
+### Downloads detection
+
+`"downloads": {"enabled": true}` watches the Downloads folder of **every** user
+account, including folders moved to another drive and accounts created later.
+The folders come from the registry, because the service runs as LocalSystem and
+its own `%USERPROFILE%` is `C:\Windows\System32\config\systemprofile`. An older
+`agent.json` that lists `%USERPROFILE%\\Downloads` is now expanded the same way.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `downloads.enabled` | `false` when absent; new configs set `true` | Watch every user's Downloads |
+| `downloads.send_files` | `false` when absent; new configs set `true` | Also send other files that can do something (see below) |
+| `downloads.alert_min_score` | `40` | Lowest score at which a file that is not a program is quarantined, or only logged if it is not sent |
+| `downloads.partial_grace_seconds` | `120` | How long `.crdownload`/`.part` files are left alone after their last write |
+| `quarantine.min_score` | `0` | Lowest score at which a delivered PE is quarantined; `0` blocks every PE |
+
+What happens to a file in Downloads:
+
+1. **PE file** (recognised by content, whatever its name): scored, published to
+   Kafka, and quarantined once Kafka confirms delivery. If delivery fails it is
+   left in place and retried on the next scan. A new copy of a known sample is
+   quarantined without a second upload.
+2. **Script, shortcut, installer package, disk image, archive, macro document**: scored,
+   and sent with `send_files`. A ZIP is sent only if it holds a program or cannot be read.
+3. **Picture, PDF, other document**: sent only if something is wrong with it, such as a
+   program behind the end of a picture. Ordinary ones never leave the PC.
+
+Files of kinds 2 and 3 stay where they are unless their score reaches
+`alert_min_score`; then they wait in quarantine like a program. Anything else is ignored.
+
+The score (0-100; `low` < 30, `medium` < 60, `high`) is the sum of named
+reasons, which are written with the detection: download origin (internet zone,
+bare IP, plain HTTP), disguised names (`invoice.pdf.exe`, hidden text direction,
+space padding), missing or broken signature, packing, and script content such as
+encoded commands. It ranks detections; it is not a verdict. "Signed" means a
+signature is present and matches the content - the certificate chain is not
+checked.
+
+### The agent's window
+
+The **DaOrcs** shortcut (Start menu, desktop) shows what happened to every file: being
+checked, on hold, blocked, safe, or suspicious. A click on a file shows its folder, where it
+was downloaded from, what stood out, the reason of the decision, the history, and the
+SHA-256. *Programs* lists running programs that were reported or ended, and *This PC* shows
+the connection, the watched folders, and the search for blocked files.
+
+The window only shows; a blocked file is released in the console. It is a page of the
+service on `127.0.0.1:8788`, so only this PC can open it. Everyone who can log in to this PC
+sees the same list, including file names from other accounts. `"window": {"enabled": false}` switches it off, and
+`"window": {"port": 8790}` moves it. `DaOrcsAgent.exe --open` does the same as the shortcut.
+
+### Desktop messages
+
+The agent tells the logged-in user what happens to a program, in a message box
+that closes by itself after 15 seconds:
+
+| Message | Meaning |
+| --- | --- |
+| `ANALYZING` | Sent to the EDR; no decision yet |
+| `BLOCKED` | Moved to quarantine, by its score or by a `malicious` verdict |
+| `SAFE` | Cleared by a `benign` verdict; it was never moved |
+| `RELEASED` | Cleared by a `benign` verdict and put back |
+
+Events that happen while a box is open are combined into the next one.
+`"notify": {"enabled": false}` switches the messages off. To try one, run
+`DaOrcsAgent.exe --test-notification` as administrator.
+
+### Verdicts from the EDR
+
+The operator's decision on a sample comes back on the `analysis-verdicts` topic:
+
+- `malicious`: the file is quarantined wherever it was left in place, and any new
+  copy is quarantined on sight without an upload. Nothing is ever deleted.
+- `benign`: the file is put back where it came from, and left alone from then on.
+  An existing file of that name is not overwritten (`tool (restored).exe`).
+
+### Blocked files anywhere on the PC
+
+A block also covers files the agent never sent, for example hashes pasted into the
+blocklist of the console. While anything is blocked, the agent reads the user folders in the
+background, at low priority, and quarantines every file with a blocked hash. Each file is
+read again only after it changed. The PC answers "not on this PC" only when a full search
+has finished.
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `blocklist.enabled` | `true` | Search for blocked files |
+| `blocklist.paths` | `["%SYSTEMDRIVE%\\Users"]` | Folders to search, besides the watched ones |
+| `blocklist.max_file_mb` | `200` | Larger files are not read |
+| `blocklist.every_hours` | `12` | How often everything is searched again |
+
+Every verdict is signed. The agent accepts none until it has the EDR's public
+key, which `python -m edr.host.bridge --config edr\config.yaml keygen` prints on the
+analysis host. On the endpoint, as administrator:
+
+```powershell
+& "$env:ProgramData\DaOrcs\Agent\DaOrcsAgent.exe" --config "$env:ProgramData\DaOrcs\Agent\agent.json" --set-verdict-key "<public key>"
+Restart-Service DaOrcsEndpointAgent
+```
+
+`agent.version` and the `verdicts` counters in the heartbeat show whether it is
+listening. For every verdict the agent reports what became of the file here
+(`quarantined`, `restored`, `not_present` or `failed`), and the EDR page shows it for
+each PC. Files quarantined before 0.9.0 have no recorded origin and must be
+restored by hand.
+
+### Running programs
+
+Settings under `response` in `agent.json`; all are on by default:
+
+| Setting | What it does |
+| --- | --- |
+| `watch_programs` | Looks at every program that starts, about once a second |
+| `end_malicious` | Ends a program whose file the EDR found malicious, then quarantines the file |
+| `commands` | Accepts signed commands from the EDR (needs the verdict key) |
+
+A suspicious command line, such as one that deletes the Windows backups, raises an alert
+on the EDR page and ends nothing: such commands also have honest uses. Files under the
+Windows folder are never ended by the watcher. A program that lives for less than about a
+second can be missed.
+
+The commands are *end this process*, *isolate this PC* and *release it*. Isolation is a pair
+of Windows Firewall rules that block every address except the Kafka broker and the DHCP
+server. It is refused when the firewall is off, or when the broker is given by name, because
+the order to release could then never arrive. The rules survive a restart. To lift them
+on the PC itself, as administrator:
+
+```powershell
+& "$env:ProgramData\DaOrcs\Agent\DaOrcsAgent.exe" --release-isolation
+```
 
 ### Detections log
 
@@ -333,7 +467,7 @@ LAN, or an existing managed Kafka endpoint. The agent itself needs no Docker.
 | Service starts then exits | `%APPDATA%\DaOrcs\Agent\logs\service.log` (config/import error) and `agent.log` |
 | Service runs but nothing arrives | Run `--self-test`; check broker TCP reachability and topic |
 | `[FAIL] broker ... did not answer` | Start the broker, or fix `bootstrap_servers` and restart the service |
-| Files are ignored | They must be real PE files; the agent checks `MZ` + `PE\0\0`, not the extension |
+| Files are ignored | Outside Downloads only programs are sent, recognised by `MZ` + `PE\0\0`. In Downloads see `send_files` |
 
 The installer no longer turns a failed service start into a bare "Runtime error"
 dialog. It writes the PowerShell exit code and the full service/agent log tails

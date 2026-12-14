@@ -122,10 +122,7 @@ export default function DynamicAnalysisConfig() {
       </div>
 
       <p className="max-w-3xl text-[12px] leading-relaxed text-default-500">
-        One transport for every dynamic run. The two are alternatives rather
-        than switches: a guest allowed to open TCP sockets <em>and</em> driven
-        over SFTP has two answers to “is the network on?”, and nobody can say
-        which one a sample took. Pick the one the investigation needs.
+        How samples reach the guest, for every dynamic run.
       </p>
 
       {error && (
@@ -146,8 +143,7 @@ export default function DynamicAnalysisConfig() {
           <div>
             <Card.Title className="text-sm font-semibold">Communication</Card.Title>
             <p className="mt-1 text-[11px] text-default-400">
-              Selecting an option writes it immediately. The other one is then
-              off - there is no third state. Nothing is started or restarted.
+              Saved as soon as you choose.
             </p>
           </div>
           {saving && (
@@ -235,12 +231,7 @@ export default function DynamicAnalysisConfig() {
               {data.path}
             </span>
           </div>
-          <p className="max-w-xl text-[11px] text-default-400">
-            JSON, beside the other panel-owned settings. It is not part of
-            config/analysis.yaml: the static analyzer rejects unknown keys there,
-            and this policy belongs to the dynamic side. The default is{' '}
-            <span className="font-mono">{data.default}</span>.
-          </p>
+          <p className="max-w-xl text-[11px] text-default-400">Default: {data.default}</p>
         </Card.Content>
       </Card>
 

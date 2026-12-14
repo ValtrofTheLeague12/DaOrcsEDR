@@ -148,6 +148,75 @@ function Invoke-Native {
     return $code
 }
 
+function Invoke-NativeTimed {
+    <#
+    Runs a native tool with a hard wall-clock limit.
+
+    Invoke-Native has no timeout, so a tool that never returns leaves the
+    installer wedged with no further log line - which is exactly how the run
+    died inside "WinSW stop". Output is redirected to files rather than
+    captured so nothing is buffered in the parent's pipes.
+    #>
+    param([string]$FilePath, [string[]]$ArgumentList, [string]$What,
+          [int]$TimeoutSeconds = 90)
+    Write-Log ("RUN {0}: `"{1}`" {2} (timeout {3}s)" -f `
+        $What, $FilePath, ($ArgumentList -join " "), $TimeoutSeconds)
+
+    # Start-Process -PassThru hands back a Process whose ExitCode stays null in
+    # Windows PowerShell 5.1 even after HasExited is true, so the status has to
+    # come from a ProcessStartInfo-started process. Both streams are drained
+    # asynchronously: reading them only after WaitForExit would let a chatty
+    # child fill a pipe buffer and deadlock against the very timeout we want.
+    $quoted = ($ArgumentList | ForEach-Object { '"' + $_ + '"' }) -join ' '
+    $code = 124
+    $outTask = $null
+    $errTask = $null
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        if ($FilePath -match '\.(bat|cmd)$') {
+            # CreateProcess cannot run a batch file on its own. /s makes cmd
+            # strip the first and last quote of the remainder unconditionally,
+            # so the wrapped command line survives regardless of how many
+            # arguments there are.
+            $inner = '"' + $FilePath + '"'
+            if ($ArgumentList -and $ArgumentList.Count) { $inner += ' ' + $quoted }
+            $psi.FileName = "cmd.exe"
+            $psi.Arguments = '/s /c "' + $inner + '"'
+        } else {
+            $psi.FileName = $FilePath
+            $psi.Arguments = $quoted
+        }
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $outTask = $proc.StandardOutput.ReadToEndAsync()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.WaitForExit($TimeoutSeconds * 1000) | Out-Null
+        if ($proc.HasExited) {
+            $code = $proc.ExitCode
+        } else {
+            try { $proc.Kill() } catch { }
+            Write-Log ("{0} did not finish within {1}s and was killed" -f `
+                $What, $TimeoutSeconds) "ERROR"
+        }
+    } catch {
+        Write-Log ("{0} could not run: {1}" -f $What, $_.Exception.Message) "ERROR"
+        $code = 1
+    }
+
+    foreach ($task in @($outTask, $errTask)) {
+        if (-not $task) { continue }
+        try { $text = $task.Result } catch { $text = "" }
+        foreach ($line in ($text -split "`r?`n")) {
+            if ($line.Trim()) { Write-Log ("  {0} | {1}" -f $What, $line) }
+        }
+    }
+    Write-Log ("{0} exit code: {1}" -f $What, $code)
+    return $code
+}
+
 function Test-TcpPort {
     param([string]$HostName, [int]$PortNumber, [int]$TimeoutMs = 2000)
     $client = New-Object System.Net.Sockets.TcpClient
@@ -187,7 +256,18 @@ function Get-ExistingJavaHome {
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate "bin\java.exe"))) {
             $major = 0
-            $text = (& (Join-Path $candidate "bin\java.exe") -version 2>&1 | Out-String)
+            # java -version writes its banner to stderr, and with
+            # $ErrorActionPreference = "Stop" PowerShell 5.1 turns redirected
+            # native stderr into a terminating error - which aborted the whole
+            # install with FATAL: openjdk version "17...". Same hazard
+            # Invoke-Native already guards; this probe calls java directly.
+            $previousEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $text = (& (Join-Path $candidate "bin\java.exe") -version 2>&1 | Out-String)
+            } finally {
+                $ErrorActionPreference = $previousEap
+            }
             if ($text -match 'version "(?<v>\d+)') { $major = [int]$Matches.v }
             if ($major -ge 11) { return $candidate }
             Write-Log "Found Java at $candidate but version $major is too old (need 11+)" "WARN"
@@ -272,6 +352,56 @@ function Install-KafkaDistribution {
     Write-Log "Extracted Kafka to $InstallDir"
 }
 
+function Repair-WindowsScripts {
+    <#
+    Replaces the wmic calls in the stock launchers.
+
+    wmic shipped with Windows 10 but was removed in Windows 11. When cmd
+    cannot find a command on the left of a pipe it aborts the entire batch
+    file with exit 255, so kafka-server-start.bat died at its architecture
+    probe and never launched kafka.Kafka - the service installed cleanly and
+    then simply never listened. PROCESSOR_ARCHITECTURE needs no external
+    tool, and PowerShell (used below for the stop script) ships with every
+    Windows this installer targets.
+
+    Re-applied after every extraction because the archive overwrites the
+    directory.
+    #>
+    $bin = Join-Path $InstallDir "bin\windows"
+    if (-not (Test-Path -LiteralPath $bin)) {
+        Write-Log "No bin\windows under $InstallDir; skipping script repair" "WARN"
+        return
+    }
+
+    $startBat = Join-Path $bin "kafka-server-start.bat"
+    if (Test-Path -LiteralPath $startBat) {
+        $text = Get-Content -LiteralPath $startBat -Raw
+        $probe = 'wmic os get osarchitecture | find /i "32-bit" >nul 2>&1'
+        if ($text.Contains($probe)) {
+            $replacement = 'if /I "%PROCESSOR_ARCHITECTURE%"=="x86" (cmd /c exit 0) else (cmd /c exit 1)'
+            Set-Content -LiteralPath $startBat -Value $text.Replace($probe, $replacement) `
+                -Encoding ASCII -NoNewline
+            Write-Log "Repaired the wmic architecture probe in kafka-server-start.bat"
+        } else {
+            Write-Log "kafka-server-start.bat carries no wmic probe (already repaired)"
+        }
+    }
+
+    $stopBat = Join-Path $bin "kafka-server-stop.bat"
+    if (Test-Path -LiteralPath $stopBat) {
+        $text = Get-Content -LiteralPath $stopBat -Raw
+        $kill = 'wmic process where (commandline like "%%kafka.Kafka%%" and not name="wmic.exe") delete'
+        if ($text.Contains($kill)) {
+            $replacement = 'powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -eq ''java.exe'' -and $_.CommandLine -like ''*kafka.Kafka*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+            Set-Content -LiteralPath $stopBat -Value $text.Replace($kill, $replacement) `
+                -Encoding ASCII -NoNewline
+            Write-Log "Repaired the wmic broker kill in kafka-server-stop.bat"
+        } else {
+            Write-Log "kafka-server-stop.bat carries no wmic kill (already repaired)"
+        }
+    }
+}
+
 function Write-KafkaConfig {
     $configFile = Join-Path $DataDir "server.properties"
     $logDirs = (Join-Path $DataDir "kafka-logs").Replace("\", "/")
@@ -304,21 +434,41 @@ replica.fetch.max.bytes=10485760
 function Format-KafkaStorage {
     param([string]$ConfigFile)
     $storage = Join-Path $InstallDir "bin\windows\kafka-storage.bat"
-    $previous = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $raw = (& $storage random-uuid 2>&1 | Out-String)
-    } finally {
-        $ErrorActionPreference = $previous
+
+    # Re-running the installer must not mint a fresh cluster id. The storage
+    # directory keeps the id it was formatted with, and kafka-storage rejects a
+    # mismatch even when --ignore-formatted is passed - while still exiting 0,
+    # so the failure looks benign and the broker is left on the old id anyway.
+    # Read the id that is already there instead.
+    $clusterId = $null
+    $metaPath = Join-Path $DataDir "kafka-logs\meta.properties"
+    if (Test-Path -LiteralPath $metaPath) {
+        $existing = Select-String -LiteralPath $metaPath -Pattern '^cluster\.id=(\S+)' `
+            -ErrorAction SilentlyContinue
+        if ($existing) {
+            $clusterId = $existing[0].Matches[0].Groups[1].Value
+            Write-Log "Storage already formatted; reusing cluster id $clusterId"
+        }
     }
-    # The wrapper can print log lines around the value; take the last token that
-    # looks like a KRaft cluster id instead of trusting the last line.
-    $match = [regex]::Matches($raw, "[A-Za-z0-9_-]{22}") | Select-Object -Last 1
-    if (-not $match) {
-        Write-Log "kafka-storage random-uuid output: $raw" "ERROR"
-        throw "kafka-storage.bat did not return a cluster id."
+
+    if (-not $clusterId) {
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $raw = (& $storage random-uuid 2>&1 | Out-String)
+        } finally {
+            $ErrorActionPreference = $previous
+        }
+        # The wrapper can print log lines around the value; take the last token that
+        # looks like a KRaft cluster id instead of trusting the last line.
+        $match = [regex]::Matches($raw, "[A-Za-z0-9_-]{22}") | Select-Object -Last 1
+        if (-not $match) {
+            Write-Log "kafka-storage random-uuid output: $raw" "ERROR"
+            throw "kafka-storage.bat did not return a cluster id."
+        }
+        $clusterId = $match.Value
     }
-    $clusterId = $match.Value
+
     Write-Log "Formatting KRaft storage with cluster id $clusterId"
     $code = Invoke-Native $storage @(
         "format", "-t", $clusterId, "-c", $ConfigFile, "--ignore-formatted") "kafka-storage format"
@@ -360,11 +510,20 @@ function Install-KafkaService {
     Set-Content -LiteralPath $xmlPath -Value $xml -Encoding ASCII
     Write-Log "Wrote WinSW configuration: $xmlPath"
 
-    [void](Invoke-Native $winsw @("stop") "WinSW stop")
-    [void](Invoke-Native $winsw @("uninstall") "WinSW uninstall")
-    $code = Invoke-Native $winsw @("install") "WinSW install"
+    # "stop" against an already-stopped service is what wedged the previous
+    # run with no further log line, so only ask WinSW to stop one that runs.
+    $existing = Get-Service -Name "DaOrcsKafka" -ErrorAction SilentlyContinue
+    if ($existing) {
+        if ($existing.Status -ne "Stopped") {
+            [void](Invoke-NativeTimed $winsw @("stop") "WinSW stop" -TimeoutSeconds 60)
+        } else {
+            Write-Log "DaOrcsKafka already stopped; skipping WinSW stop"
+        }
+        [void](Invoke-NativeTimed $winsw @("uninstall") "WinSW uninstall" -TimeoutSeconds 60)
+    }
+    $code = Invoke-NativeTimed $winsw @("install") "WinSW install" -TimeoutSeconds 60
     if ($code -ne 0) { throw "WinSW could not install the DaOrcsKafka service (exit $code)." }
-    $code = Invoke-Native $winsw @("start") "WinSW start"
+    $code = Invoke-NativeTimed $winsw @("start") "WinSW start" -TimeoutSeconds 90
     if ($code -ne 0) { throw "WinSW could not start the DaOrcsKafka service (exit $code)." }
 }
 
@@ -468,6 +627,10 @@ try {
     Write-Log "Using JAVA_HOME=$JavaHome"
 
     Install-KafkaDistribution
+    # Unconditionally, not only after a fresh extraction: a re-run over an
+    # existing distribution skips the download and would otherwise leave the
+    # wmic-broken launchers in place.
+    Repair-WindowsScripts
     $ConfigFile = Write-KafkaConfig
     Format-KafkaStorage -ConfigFile $ConfigFile
 

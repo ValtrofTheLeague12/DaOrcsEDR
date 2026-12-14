@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DaOrcs</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f6;--card:#fff;--ink:#142022;--soft:#566468;--line:#d9e1e2;--accent:#142022;
+--good:#1d7a4c;--wait:#9a5f00;--bad:#b4271f;--row:#eef3f3}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1416;--card:#172023;--ink:#e5eced;--soft:#98a7aa;--line:#293538;
+--accent:#e5eced;--good:#54c68c;--wait:#eba53c;--bad:#ff7d73;--row:#1d282b}}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1080px;margin:0 auto;padding:1.5rem 1.5rem 3rem}
+header{display:flex;gap:1rem;align-items:center;margin-bottom:1.25rem}
+.logo{width:56px;height:56px;flex:none;border-radius:11px;background:#be121c;padding:5px}
+.logo::before{content:"";display:block;height:100%;background:#fff;mask:url(data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAQAAABpN6lAAAAIqUlEQVR42uVdOZbbOBD9LXeisNIJOUdgH4E+An0EdjqZfAT5COojSOFMJh6BTJ2JqTMg7UwTEKLABQtBAqTU0Htu262FLNTyUfWrBPheGQoUOCLCl1wpruJxAX1FARzBxOOKdI0XuPH8/hEIAAHgSL7e/kfN7tc/4/Vd4otnA0jBhe1zEDhOKMG1r+HGZzzMynAFa5xg+++6BwvpLXxqQIFI2P99d20WocLfz2H/9rve1gAWDjVsvPp/7hj76Rkixln4fzcNuISKGL58wAGZ8/7flhwNOEp8PE50yBytXx8xisfRgDPijv8fv/iAZ3hDOfelvnp0gNMW9QTCEc0vgI0XA4gm23+w2PDivMfDKk5IkA3u4NRVa9T3+XVg/IpRTHRx7o5xdkf4zeE1/yLGJ7bg+FQ8tl4EvwVHhD/z6sCrgyVGQh2XyPDwuQHSq5N3Hu/judbDj/n0xXMK5HDIYRYwx/6ddstGAcJl5DGHg5AjF1oQIUE8IUxyEEpU4C2t4qhwWqcGMFxxmO2gpNOfIoxXGi+Afi4wmXhWYIMPJ+N4nQxRbZxfNXjOG2tG+muooXIAKBxbewAOgECN9cu/yUGgjh2r34dbPZdCmADhYmm/TNSDDgrIvMdlhMUzY/RguOLs//YLS+utXZ9JJROjOGv4myBCjLP2sxmuuPgWwH7E7Z+ta4fM4OzISvuYW/1xM9L+7RFgbvksbsCV98QYR2m4QfIdBfjsz+UDDpV3agT3VWlvnjuB9FErEWppYwKZtVPV1Y/aFYJ7rVH1qXu/GpDjHXvLCE7OQJcjF0GvQt7RgHcclJ9P4Nih9A2JUwtH6KoBdUVAHzt2ms+vtcP7edEcCu0FgI4AzHBWD8UZrjj6ToregCyfwQT66K2ycJv2oNmLAE4g8eCay4kdK4jJxJR7EECcoZC8MVNYY2ax/92Dcf060iARMx4swlSGah2IkEoskH4a5KcmhRnhqEiNVIo9JkQGJa8/9TsWYIIN7wbTqPRFqT0u6RBHDZijNHZS3GRt3TsFKE6U9SOTja+uNli2TuvUUclIiSq5002ahbNAEf3QAyOmLG7UnOzYiPwgs4BgrJeBDFIeT5EItxgPuqWTFN8JMVLnAmqpCL2ESGjbd8uTqLcDExvQApWLvKLA3irNWr9rYjiuH8Yfh0KkTYZzuPeMcWZ5vvBwcz4IEqWlU+MgVChFWsTmpFg+Bk2OO6TNucXr6BkFcLulXwaHeCuI4Zk4ou0egr0xPRrjYdbF0qmx1r4X2ohxwANRZbkDFRKGVNbHY3aMjMkbcm2ekD+bBhA4ohawSWdzrYsTJStrDTjiQxRHMiQacFytlSe8HzzqpE71/9kSnSFx/xXXgQNvbC0AuakqMAiewwTqWmHcU/lbRd++fLJYU+VUAZCgzfrO3fA1tsxEIqsTe2GLe02EzSEAwlFcVtK7vAcCrZsJueC4sfT06wkgkqI27wkg+goC4J1yBTyTpFcXBagjgmr0Dd04HYFvee6zQO0FktE0CDIUMql5mMkxtPxhKBl5+x94w994H6wv1//3E294w0/xW64B4xdc5mWQ27OFVAy9iwHZn7Wnhjb0TbS9xLvmNbSsBpDl2f5GlIWBJneSnlFqTCAV+uLcSLHxgtUqMTRDVcMpO+reFR1v3fCHJhtES9UD044JtJU0kdSaGficxQBN7jiCuXw7SSZhNSA20One8I4P5KhaCl7v7o/Wfv1qGUGd/n53NDyEJEXoNEC+xF2HBpcMgKpCygqM4fvGUo0xsAaQJXDh+IVc7HBdCstbXCMCUEllEcJphD3TckCIRlxMqajuRdgLvSml5En5CGeBqHMW4NrzQKWo7mUNgpR5h9wRflFoRkiX3FYYLLVLX0pb3QB7B6KrzDLxVjkyoUC74FU3x5ylXcqaGz42mI4NYL5UWS2Qu1fajRVYZjyKjud76GjIXSfkPc96kPogBGeKQx46SseTlXVmkHVmye1aHJFMAkVF55NUIIc6RBwG5tYytZkxPamGJSXyVviLpWfKKL79rPscunhwgAM6vYRRqOq/rtwdWZbPZQ24dwhQhzZ9s+4+ONoNuOFA86cSbRV/LwVKGxR5Ox3sBnb50OKSJS0N6rMLx/QowN+MIIYDDmKHL4Me/DB4QOqzimVfU/+ZSuFvOA6dsQgJzpYBcjMgNnDxfS+e9fSkjRlmapzczF6j4U2KYggfxoOJUBogwced9rn7u6lZxuS7cdKm6CGnMvv+O1JeYldY0UA/YRLS2491gaqpcGTVcNXFcn20Uf97p+wYYVMygxiZgRlDebg0vpk6/l8HplOnOSXeBbBzHJ9ywR4Ho/Bk3uBeiTbZkgJwmf3BlPnBoWceB7GCRw14RQgqHLeMIHdYvNKZornzjFCyCFH3IlvsaR4dQrTNTh2XxnB0mkcbxAfUaQjmUQRThecdCHEjsR2TmQBTaLEBnGBpTYFbgg7F/UPhqsnero286qQ7LmnxX41fX5cIyIVS/+JYGUwQaZpfl9h9wgk/Qkv8vJKIwHyNXbYtTi4vAOaaDnud2Bdwb3ejhVTfY0sdLMvk5pOanz1vZwso3Fjd7umAAHyCsMUW3NNIXfRG7G6xBcRo3994x28sOFz91je+CxIXaiD20QxZWhEiiYIYgrmLfLGusSqAK+Ki1LbStrlSIshxT1CX1jBgXUdamGOAsq6nbNbxuS8e8GGKWMwYmtcllqhQ+Z8WhwXKaB6RHh6gj3y+CaUrbJ6ep+WV+3N7vtPiOZJWPCDHcfw5HnQRzpMH6zOfFLgXhAiNkfiZWQ3Wv0Hd++DGCk+zCstxWMmzfOcolJ0guv2vwtn8a2AByJPn1E02JZ52kQSVVXXjoANzvgUWwCf+wxbAH3ziryaBwkXfQIXfyPHPM2tA+0u5zo0enB+p4Xpe3jEL+x2j65ojdIO41XKRfrOwDtRJ1RJfdhGO4vuJF1r/AwrFby2mqzqiAAAAAElFTkSuQmCC) center/contain no-repeat}
+h1{font-size:1.45rem;font-weight:600;margin:0;line-height:1.25}
+header p{margin:.1rem 0 0;color:var(--soft)}
+.bad h1{color:var(--bad)}.wait h1{color:var(--wait)}
+nav{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:1rem}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+nav button{padding:.42rem .85rem;border-radius:7px;color:var(--soft)}
+nav button:hover{background:var(--row)}
+nav button[aria-pressed=true]{background:var(--card);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
+nav span{font-variant-numeric:tabular-nums;font-weight:400;color:var(--soft);margin-left:.3rem}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+input{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:7px;
+padding:.42rem .75rem;min-width:220px;margin-left:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.file{border-bottom:1px solid var(--line)}.file:last-child{border-bottom:0}
+.head{display:grid;grid-template-columns:minmax(0,1fr) 230px 120px;gap:1rem;align-items:center;width:100%;
+text-align:left;padding:.75rem 1.1rem}
+.head:hover{background:var(--row)}
+.head b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.head small{display:block;color:var(--soft);font-size:.83rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.state{font-weight:600}.state::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;
+margin-right:.5rem;background:currentColor}
+.blocked{color:var(--bad)}.waiting,.noted{color:var(--wait)}.safe{color:var(--good)}
+time{color:var(--soft);font-size:.88rem;text-align:right;font-variant-numeric:tabular-nums}
+.more{padding:.2rem 1.1rem 1.1rem;display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:0 2rem}
+h2{font-size:.83rem;font-weight:600;color:var(--soft);margin:.9rem 0 .2rem}
+.more p,dd{margin:0;overflow-wrap:anywhere}
+.more ul{margin:0;padding-left:1.1rem}
+.more ol{list-style:none;margin:0;padding:0}.more li{overflow-wrap:anywhere}
+.more ol li{display:flex;justify-content:space-between;gap:1rem;padding:.15rem 0}
+code{font:.83rem Consolas,monospace;overflow-wrap:anywhere}
+.copy{color:var(--accent);text-decoration:underline;text-underline-offset:2px;font-size:.85rem;padding:.1rem .35rem;border-radius:5px}.copy:hover{background:var(--row)}
+.empty{padding:2.6rem 1rem;text-align:center;color:var(--soft)}.empty b{display:block;color:var(--ink);font-size:1.05rem}
+dl{display:grid;grid-template-columns:210px minmax(0,1fr);gap:.65rem 1rem;margin:0;padding:1.1rem}dt{color:var(--soft)}
+.note{color:var(--soft);font-size:.88rem;margin:.8rem .2rem 0}
+@media(max-width:720px){.head{grid-template-columns:minmax(0,1fr);gap:.2rem}.head time{display:none}
+.more,dl{grid-template-columns:minmax(0,1fr)}dl{gap:.1rem}dd{margin-bottom:.6rem}input{margin-left:0;width:100%}}
+</style>
+</head>
+<body>
+<main>
+  <header id="top">
+    <span class="logo" aria-hidden="true"></span>
+    <div role="status"><h1 id="title">Loading…</h1><p id="sub"></p></div>
+  </header>
+  <nav aria-label="Show">
+    <button data-view="all">All files<span></span></button>
+    <button data-view="waiting">Being checked<span></span></button>
+    <button data-view="blocked">Blocked<span></span></button>
+    <button data-view="safe">Safe<span></span></button>
+    <button data-view="programs">Programs<span></span></button>
+    <button data-view="pc">This PC</button>
+    <input id="search" type="search" placeholder="Search by name or folder" aria-label="Search by name or folder">
+  </nav>
+  <div class="card" id="list"></div>
+  <p class="note" id="note"></p>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c !== null && c !== undefined && c !== ""));
+  return node;
+};
+const when = (text) => {
+  const date = typeof text === "number" ? new Date(text * 1000) : new Date(text || NaN);
+  if (isNaN(date)) return "";
+  const today = date.toDateString() === new Date().toDateString();
+  return date.toLocaleString([], today ? { hour: "2-digit", minute: "2-digit" }
+    : { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+};
+const size = (bytes) => {
+  if (typeof bytes !== "number") return "";
+  const units = ["bytes", "KB", "MB", "GB"];
+  let step = 0;
+  while (bytes >= 1024 && step < 3) { bytes /= 1024; step += 1; }
+  return `${step ? bytes.toFixed(1) : bytes} ${units[step]}`;
+};
+const MEANING = {
+  blocked: "This file was found to be malicious. It was moved to a locked folder and cannot run.",
+  here: "This file was found to be malicious but could not be moved. Do not open it, and tell your administrator.",
+  gone: "This file was found to be malicious. It is no longer in this folder.",
+  held: "The file is kept in a locked folder until the check is done. If it is safe, it comes back by itself.",
+  waiting: "The file is being checked. Wait with opening it if you can.",
+  queued: "The agent will send this file for checking as soon as the server answers. Do not open it before that.",
+  safe: "The check found nothing malicious.",
+  missed: "The file was deleted or moved before it could be checked.",
+  noted: "Something about this file looks suspicious. It was not sent anywhere. Be careful with it.",
+};
+const meaning = (f) => MEANING[f.group === "blocked" ? (f.held ? "blocked" : f.present ? "here" : "gone")
+  : f.group === "waiting" ? (f.held ? "held" : f.sent ? "waiting" : "queued")
+  : f.group === "noted" && f.queued ? "missed" : f.group];
+
+let view = "all", data = null, drawn = "";
+const open = new Set();
+
+function details(f) {
+  const left = el("div", {}, el("p", {}, meaning(f)));
+  if (f.why) left.append(el("h2", {}, "Reason"), el("p", {}, f.why));
+  if (f.reasons.length) left.append(el("h2", {}, f.score === null ? "What stood out" : `What stood out (${f.score} of 100)`), el("ul", {}, ...f.reasons.map((r) => el("li", {}, r))));
+  left.append(el("h2", {}, "Folder"), el("p", {}, f.path.slice(0, Math.max(0, f.path.length - f.name.length - 1))));
+  if (f.origin) left.append(el("h2", {}, "Downloaded from"), el("p", {}, f.origin));
+  const copy = el("button", { className: "copy", type: "button" }, "Copy");
+  copy.onclick = async () => { await navigator.clipboard.writeText(f.sha256); copy.textContent = "Copied"; };
+  const right = el("div", {}, el("h2", {}, "History"),
+    el("ol", {}, ...f.steps.map((s) => el("li", {}, s.what, el("time", {}, when(s.at)))),),
+    f.size ? el("h2", {}, "Size") : null, f.size ? el("p", {}, size(f.size)) : null,
+    el("h2", {}, "Fingerprint (SHA-256)"), el("p", {}, el("code", {}, f.sha256), " ", copy));
+  return el("div", { className: "more" }, left, right);
+}
+
+function fileRow(f) {
+  const key = f.path + f.sha256;
+  const head = el("button", { className: "head", type: "button", ariaExpanded: String(open.has(key)) },
+    el("span", {}, el("b", {}, f.name), el("small", {}, f.path)),
+    el("span", { className: `state ${f.group}` }, f.status), el("time", {}, when(f.at)));
+  head.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); draw(true); };
+  return el("div", { className: "file" }, head, open.has(key) ? details(f) : null);
+}
+
+function programRow(p, index) {
+  const key = `program ${p.at} ${p.pid} ${index}`;
+  const head = el("button", { className: "head", type: "button", ariaExpanded: String(open.has(key)) },
+    el("span", {}, el("b", {}, p.name || "Unknown program"), el("small", {}, p.what || "")),
+    el("span", { className: `state ${p.ended ? "blocked" : "waiting"}` }, p.ended ? "Stopped" : "Reported, still allowed"),
+    el("time", {}, when(p.at)));
+  head.onclick = () => { open.has(key) ? open.delete(key) : open.add(key); draw(true); };
+  return el("div", { className: "file" }, head, open.has(key) ? el("div", { className: "more" },
+    el("div", {}, el("h2", {}, "Program"), el("p", {}, p.path || "unknown"),
+      p.command ? el("h2", {}, "Command") : null, p.command ? el("p", {}, el("code", {}, p.command)) : null)) : null);
+}
+
+function thisPc(pc) {
+  const s = pc.search;
+  const rows = [
+    ["Computer", pc.host], ["Agent version", pc.version],
+    ["Connection", pc.isolated ? "Cut off from the network by the administrator"
+      : pc.connected === false ? `No answer from ${pc.broker}` : pc.connected ? `Connected to ${pc.broker}` : `${pc.broker}, nothing sent yet`],
+    ["Last look at the folders", when(pc.last_scan) || "not yet"],
+    ["Watched folders", pc.folders.length ? el("ul", { style: "margin:0;padding-left:1.1rem" }, ...pc.folders.map((f) => el("li", {}, f))) : "none"],
+    ["Files sent from folders", pc.sends_other ? "Programs, scripts, shortcuts, and suspicious archives or documents" : "Programs only"],
+    ["Search for blocked files", !s ? "Off" : s.running ? `Running, ${s.files.toLocaleString()} files read`
+      : s.finished_at ? `Finished ${when(s.finished_at)}` : "Nothing is blocked yet, so there is nothing to search for"],
+    ["Running programs", pc.watching ? "Watched" : "Not watched"],
+  ];
+  return el("dl", {}, ...rows.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)]));
+}
+
+function headline(pc, counts) {
+  let tone = "", title = "This PC is protected", sub = "New downloads are checked automatically.";
+  const stuck = data.files.filter((f) => f.group === "blocked" && f.present).length;
+  if (pc.isolated) [tone, title, sub] = ["bad", "This PC is cut off from the network", "Your administrator did this to protect the other computers. Ask them before you restart or change anything."];
+  else if (stuck) [tone, title, sub] = ["bad", stuck === 1 ? "A malicious file is still on this PC" : `${stuck} malicious files are still on this PC`, stuck === 1 ? "Do not open it, and tell your administrator." : "Do not open them, and tell your administrator."];
+  else if (pc.paused) [tone, title, sub] = ["wait", "Checking is paused", "Your administrator paused it. New files are not checked."];
+  else if (pc.connected === false) [tone, title, sub] = ["wait", "New files cannot be checked right now", "The checking server does not answer. The agent tries again by itself."];
+  else if (counts.waiting) sub = `${counts.waiting === 1 ? "1 file is" : `${counts.waiting} files are`} being checked.`;
+  $("top").className = tone;
+  $("title").textContent = title;
+  $("sub").textContent = sub;
+}
+
+const EMPTY = {
+  all: ["No files yet", "Files you download will appear here."], waiting: ["Nothing is being checked", ""],
+  blocked: ["Nothing is blocked", ""], safe: ["No file has been cleared yet", ""],
+  programs: ["No program was stopped", "Running programs that turn out to be malicious appear here."],
+};
+
+function draw(force) {
+  if (!data) return;
+  const counts = { all: data.total, programs: data.programs.length, ...data.counts };
+  headline(data.pc, counts);
+  for (const button of document.querySelectorAll("nav button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+    const count = button.querySelector("span");
+    if (count) count.textContent = counts[button.dataset.view] || "";
+  }
+  $("search").hidden = view === "pc";
+  const words = $("search").value.trim().toLowerCase();
+  const state = JSON.stringify([view, words, data]);
+  if (state === drawn && !force) return;       // keeps the selection and focus while nothing changed
+  const focused = [...document.querySelectorAll(".head")].indexOf(document.activeElement);
+  drawn = state;
+  let rows;
+  if (view === "pc") rows = [thisPc(data.pc)];
+  else if (view === "programs") rows = data.programs.filter((p) => `${p.name} ${p.path}`.toLowerCase().includes(words)).map(programRow);
+  else rows = data.files.filter((f) => (view === "all" || f.group === view) && f.path.toLowerCase().includes(words)).map(fileRow);
+  if (!rows.length) {
+    const [title, text] = words ? ["Nothing matches", "Try a shorter word."] : EMPTY[view];
+    rows = [el("div", { className: "empty" }, el("b", {}, title), text)];
+  }
+  $("list").replaceChildren(...rows);
+  if (focused >= 0) document.querySelectorAll(".head")[focused]?.focus();
+  $("note").textContent = view !== "pc" && view !== "programs" && data.total > data.files.length
+    ? `The newest ${data.files.length} of ${data.total} files are shown.`
+    : view === "blocked" && rows.length && data.counts.blocked ? "A mistake? Ask your administrator: only they can release a blocked file." : "";
+}
+
+async function load() {
+  try {
+    const answer = await fetch("/data", { cache: "no-store" });
+    if (!answer.ok) throw new Error(answer.status);
+    data = await answer.json();
+    draw(false);
+  } catch {
+    $("top").className = "bad";
+    $("title").textContent = "The agent is not running";
+    $("sub").textContent = "New files are not checked. Restart the PC, or tell your administrator.";
+  }
+}
+document.querySelector("nav").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-view]");
+  if (button) { view = button.dataset.view; draw(true); }
+});
+$("search").addEventListener("input", () => draw(true));
+load();
+setInterval(() => document.hidden || load(), 4000);
+document.addEventListener("visibilitychange", () => document.hidden || load());
+</script>
+</body>
+</html>

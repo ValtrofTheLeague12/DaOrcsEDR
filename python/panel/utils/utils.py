@@ -55,6 +55,7 @@ refuses, so the missing file is reported as a fault.
 
 from __future__ import annotations
 
+import heapq
 import json
 import os
 import re
@@ -512,36 +513,39 @@ def yara() -> dict:
     collections: list[dict] = []
     total = 0
     total_bytes = 0
-    largest: list[dict] = []
 
-    for coll in sorted(p for p in YARA_RULES.iterdir() if p.is_dir()):
-        files = [f for f in coll.rglob("*")
-                 if f.is_file() and f.suffix.lower() in (".yar", ".yara")]
-        if not files:
+    # One walk over the tree for both the per-collection totals and the biggest
+    # files. os.walk's entries already carry what is_file() would ask again.
+    per_coll: dict[str, list[int]] = {}
+    sizes: list[tuple[int, str]] = []
+    for folder, _dirs, names in os.walk(YARA_RULES):
+        rules = [n for n in names if n.lower().endswith((".yar", ".yara"))]
+        if not rules:
             continue
-        size = 0
-        for f in files:
+        parts = os.path.relpath(folder, YARA_RULES).split(os.sep)
+        for name in rules:
+            full = os.path.join(folder, name)
             try:
-                size += f.stat().st_size
+                size = os.stat(full).st_size
             except OSError:
-                pass
-        total += len(files)
+                size = None
+            else:
+                sizes.append((size, full))
+            # A rule lying directly in yara-rules/ belongs to no collection.
+            if parts[0] != ".":
+                tally = per_coll.setdefault(parts[0], [0, 0])
+                tally[0] += 1
+                tally[1] += size or 0
+    for name in sorted(per_coll, key=Path):
+        count, size = per_coll[name]
+        total += count
         total_bytes += size
-        collections.append({"name": coll.name, "rules": len(files),
-                            "bytes": size})
+        collections.append({"name": name, "rules": count, "bytes": size})
 
     # The biggest few, because a 1.8 MB single file is the thing that makes a
     # whole-collection compile run slow, and that is worth seeing in advance.
-    every = [f for f in YARA_RULES.rglob("*")
-             if f.is_file() and f.suffix.lower() in (".yar", ".yara")]
-    for f in every:
-        try:
-            largest.append((f.stat().st_size,
-                            _rel(f)))
-        except OSError:
-            pass
-    largest.sort(reverse=True)
-    largest = [{"bytes": b, "path": p} for b, p in largest[:5]]
+    largest = [{"bytes": b, "path": _rel(Path(p))}
+               for b, p in heapq.nlargest(5, sizes)]
 
     return {
         "available": True,

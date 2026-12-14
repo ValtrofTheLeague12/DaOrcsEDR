@@ -36,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import ipaddress
+import json
 import logging
 import math
 import os
@@ -58,7 +59,24 @@ log = logging.getLogger("ml.serve")
 # documented `python ml/serve.py` run from inside ml/.
 HERE = Path(__file__).resolve().parent
 DEFAULT_MODEL = HERE / "model.txt"
-DEFAULT_THRESHOLD = 0.5
+FALLBACK_THRESHOLD = 0.5       # only for a model without a metrics file
+
+
+def operating_threshold(model_path: Path = DEFAULT_MODEL) -> float:
+    """The cut chosen on validation data, stored beside the model.
+
+    Read from the model's own metrics so a retrained model brings its own cut;
+    a constant here would silently keep the previous model's.
+    """
+    try:
+        metrics = json.loads(Path(f"{model_path}.metrics.json").read_text(encoding="utf-8"))
+        value = float(metrics["operating_threshold"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return FALLBACK_THRESHOLD
+    return value if 0.0 < value < 1.0 else FALLBACK_THRESHOLD
+
+
+DEFAULT_THRESHOLD = operating_threshold()
 # Ceiling on files /score will read. The 256 MB MAX_CONTENT_LENGTH only bounds
 # the request body, not a file named inside it. Real Win64 PEs are far smaller,
 # so this only ever rejects pathological inputs.
@@ -239,6 +257,36 @@ def is_pe_flag(vec: np.ndarray) -> bool:
     """
     off = dict((n, o) for n, o, _ in layout())["general"]
     return bool(vec[off + 2])
+
+
+def machine_of(vec: np.ndarray) -> str | None:
+    """The CPU the file was built for ("AMD64", "I386", ...), from the vector."""
+    off = dict((n, o) for n, o, _ in layout())["header"]
+    i = int(round(float(vec[off + 5])))
+    if not 0 <= i < len(HEADER_MACHINES):
+        return None
+    return str(HEADER_MACHINES[i]).replace("IMAGE_FILE_MACHINE_", "")
+
+
+def scope_of(vec: np.ndarray) -> dict:
+    """Whether the model was trained on this kind of file at all.
+
+    It only ever saw Win64 programs. "Is 32-bit" is then itself a strange
+    feature value, and it pushed the score up: legitimate 32-bit installers
+    scored 0.99. Such a file gets no verdict instead of a wrong one.
+    """
+    if not is_pe_flag(vec):
+        return {"is_pe": False, "machine": None, "in_scope": False,
+                "note": "not a PE image; the model was trained only on Win64 PE "
+                        "binaries, so this score is an extrapolation and not a "
+                        "detection"}
+    machine = machine_of(vec)
+    if machine == TRAINED_MACHINE:
+        return {"is_pe": True, "machine": machine, "in_scope": True, "note": None}
+    kind = {"I386": "a 32-bit (x86) program"}.get(machine, f"built for {machine or 'an unknown CPU'}")
+    return {"is_pe": True, "machine": machine, "in_scope": False,
+            "note": f"{kind}; the model was trained only on 64-bit (x64) programs, so "
+                    "this score is an extrapolation and not a detection"}
 
 
 def feature_skew(vec: np.ndarray, raw) -> dict | None:
@@ -425,20 +473,24 @@ def header_value_label(index: int, value: float) -> str | None:
 # detection. The middle band is deliberately wide: this model's scores are a
 # ranking signal, not calibrated probabilities (see the calibration section of
 # the report), so 0.55 is not meaningfully "more than half likely to be malware".
-BANDS = (("benign", 0.0, 0.3), ("inconclusive", 0.3, 0.8), ("malicious", 0.8, 1.0))
+BENIGN_BELOW, MALICIOUS_FROM = 0.3, 0.8
+TRAINED_MACHINE = "AMD64"
 
 
-def band_of(p: float) -> str:
+def band_of(p: float, threshold: float | None = None) -> str:
     """Classify a score into benign / inconclusive / malicious.
 
     Deliberately not a threshold test at 0.5: an uncalibrated score near 0.5
     carries very little information, and calling it MALICIOUS overstates what
     the model knows.
+
+    "malicious" never starts below the operating threshold: that is the only
+    cut whose false positive rate was measured.
     """
-    for name, lo, hi in BANDS:
-        if lo <= p < hi or (name == "malicious" and p >= hi):
-            return name
-    return "benign"
+    cut = max(MALICIOUS_FROM, DEFAULT_THRESHOLD if threshold is None else threshold)
+    if p >= cut:
+        return "malicious"
+    return "benign" if p < BENIGN_BELOW else "inconclusive"
 
 
 def _pefile_warnings() -> list[str]:
@@ -803,12 +855,12 @@ def make_app(model_path: Path, root: Path | None = None,
             top_k = 8
         return bool(body.get("explain", False)), top_k
 
-    def verdict(p: float, threshold: float, is_pe: bool | None = None) -> dict:
+    def verdict(p: float, threshold: float, scope: dict | None = None) -> dict:
         out = {"malicious_probability": round(p, 6),
                # Three-band classification, not a 0.5 test: the score is an
                # uncalibrated ranking signal, so 0.55 is not "malicious".
-               "verdict": band_of(p),
-               "band": band_of(p),
+               "verdict": band_of(p, threshold),
+               "band": band_of(p, threshold),
                # Retained so a caller that genuinely wants the old hard
                # threshold can still get it during the transition.
                "verdict_at_threshold": "malicious" if p >= threshold else "benign",
@@ -816,14 +868,12 @@ def make_app(model_path: Path, root: Path | None = None,
         # The model only ever saw Win64 PE images. On anything else the number is
         # an extrapolation, so it is reported but explicitly not called a verdict.
         # Callers that switch on "verdict" must not treat this as a detection.
-        if is_pe is not None:
-            out["is_pe"] = is_pe
-            if not is_pe:
+        if scope is not None:
+            out.update({k: scope[k] for k in ("is_pe", "machine", "in_scope")})
+            if not scope["in_scope"]:
                 out["verdict"] = "not_applicable"
-                out["verdict_note"] = (
-                    "not a PE image; the model was trained only on Win64 PE "
-                    "binaries, so this score is an extrapolation and not a "
-                    "detection")
+                out["verdict_at_threshold"] = "not_applicable"
+                out["verdict_note"] = scope["note"]
         out.update(meta())
         return out
 
@@ -945,7 +995,7 @@ def make_app(model_path: Path, root: Path | None = None,
         if vec is None:
             return bad("cannot vectorise", why, 422)
         out = verdict(model.score(vec, threshold), threshold,
-                    is_pe=is_pe_flag(vec))
+                    scope=scope_of(vec))
         out.update({"file": p.name, "feature_source": "thrember",
                     "bytes": p.stat().st_size,
                     "seconds": round(time.time() - t0, 3)})
@@ -998,7 +1048,7 @@ def make_app(model_path: Path, root: Path | None = None,
         if vec is None:
             return bad("invalid vector", why)
         out = verdict(model.score(vec, threshold), threshold,
-                        is_pe=is_pe_flag(vec))
+                        scope=scope_of(vec))
         out["feature_source"] = "caller-vector"
         out["vector_sha256"] = hashlib.sha256(
             np.ascontiguousarray(vec, dtype=np.float32).tobytes()).hexdigest()
@@ -1053,7 +1103,7 @@ def make_app(model_path: Path, root: Path | None = None,
                 continue
             results.append({"index": i,
                           **verdict(model.score(vec, threshold), threshold,
-                                    is_pe=is_pe_flag(vec))})
+                                    scope=scope_of(vec))})
         return jsonify({"count": len(results), "results": results, **meta()}), 200
 
     @app.errorhandler(404)

@@ -11,9 +11,7 @@ export default function EndpointAgents() {
           <p className="eyebrow">Endpoints</p>
           <h1 className="page-title mt-1">Endpoint agents</h1>
           <p className="mt-2 max-w-2xl text-xs text-default-500">
-            Live heartbeats and the newest detections from every agent this
-            console watches. Agents are read-only; detections and logs stay on
-            the endpoint.
+            Heartbeats and newest detections of every agent.
           </p>
         </div>
       </header>

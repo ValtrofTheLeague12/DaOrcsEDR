@@ -145,12 +145,7 @@ export function HardeningCard({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-[11px] text-default-500">
-            Saved to <code className="font-mono">{settings.path}</code>;{' '}
-            <code className="font-mono">build.ps1</code> reads it, so a build
-            from here and one from a terminal produce the same binary. Settings
-            take effect at the <b>next</b> build.
-          </p>
+          <p className="text-[11px] text-default-500">Used by the next build.</p>
           <span className="flex gap-2">
             {dirty && (
               <button
@@ -203,9 +198,7 @@ export function HardeningCard({
                 {compliance.format}
               </p>
               <p className="mt-1 text-[10px] text-default-500">
-                The stack protector has no PE header bit; it is inferred from the
-                canary runtime being linked in — a weaker signal than the other
-                three, and reported as such.
+                The stack protector is inferred, so it is a weaker signal.
               </p>
               {compliance.compliant === false && (
                 <Alert status="warning" className="mt-2">
